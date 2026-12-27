@@ -24,18 +24,18 @@ func TestScoreTimeoutTerminatesONNXRuntime(t *testing.T) {
 	if err := os.WriteFile(tokPath, []byte(onnxtest.MiniTokenizerJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	scorer, err := Open(Config{ModelPath: modelPath, TokenizerPath: tokPath, Threads: 1})
+	s, err := Open(Config{ModelPath: modelPath, TokenizerPath: tokPath, Threads: 1})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	closeOnCleanup(t, scorer)
+	closeOnCleanup(t, s)
 
 	const timeout = 200 * time.Millisecond
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		_, err := scorer.Score(ctx, classifier.Chunk{})
+		_, err := s.Score(ctx, classifier.Chunk{})
 		result <- err
 	}()
 	select {
@@ -50,5 +50,8 @@ func TestScoreTimeoutTerminatesONNXRuntime(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Score did not return after the timeout")
+	}
+	if sc := s.(*scorer); sc.stuck {
+		t.Fatal("normal termination marked the scorer stuck")
 	}
 }

@@ -20,6 +20,7 @@ const (
 	DefaultWorkers      = 2
 	DefaultQueueSize    = 8
 	DefaultTimeout      = 2 * time.Second
+	DefaultTotalTimeout = 30 * time.Second
 
 	OutputAttack  = "attack"
 	OutputHarmful = "harmful"
@@ -77,13 +78,14 @@ type Classifier interface {
 	Classify(ctx context.Context, text string) (Result, error)
 }
 
-// Options controls chunking, bounded concurrency and timeout.
+// Options controls chunking, bounded concurrency and timeouts.
 type Options struct {
 	ChunkRunes   int
 	OverlapRunes int
 	Workers      int
 	QueueSize    int
 	Timeout      time.Duration
+	TotalTimeout time.Duration
 }
 
 // DefaultOptions returns the default runner limits.
@@ -94,6 +96,7 @@ func DefaultOptions() Options {
 		Workers:      DefaultWorkers,
 		QueueSize:    DefaultQueueSize,
 		Timeout:      DefaultTimeout,
+		TotalTimeout: DefaultTotalTimeout,
 	}
 }
 
@@ -121,7 +124,7 @@ func (u UnavailableScorer) Score(context.Context, Chunk) (Scores, error) {
 }
 
 // Runner adds chunking with overlap and offset mapping, bounded queue and
-// concurrency, and a per-chunk timeout around a Scorer.
+// concurrency, a per-chunk timeout around a Scorer and a total scan timeout.
 type Runner struct {
 	scorer Scorer
 	opts   Options
@@ -147,6 +150,9 @@ func NewRunner(scorer Scorer, opts Options) *Runner {
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = DefaultTimeout
+	}
+	if opts.TotalTimeout <= 0 {
+		opts.TotalTimeout = DefaultTotalTimeout
 	}
 	return &Runner{scorer: scorer, opts: opts}
 }
@@ -177,7 +183,9 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 		chunks = []Chunk{{}}
 	}
 
-	workerCtx, cancel := context.WithCancel(ctx)
+	scanCtx, cancelScan := context.WithTimeout(ctx, r.opts.TotalTimeout)
+	defer cancelScan()
+	workerCtx, cancel := context.WithCancel(scanCtx)
 	defer cancel()
 
 	jobs := make(chan Chunk, r.opts.QueueSize)
@@ -253,7 +261,7 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 	if firstErr != nil {
 		return Result{}, firstErr
 	}
-	if err := ctx.Err(); err != nil {
+	if err := scanCtx.Err(); err != nil {
 		return Result{}, err
 	}
 	if count != len(chunks) {

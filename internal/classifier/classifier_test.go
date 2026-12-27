@@ -135,6 +135,34 @@ func TestRunnerTimeoutWithStuckScorer(t *testing.T) {
 	}
 }
 
+func TestRunnerTotalTimeout(t *testing.T) {
+	var scored atomic.Int32
+	scorer := fakeScorer{name: "slow", fn: func(ctx context.Context, _ Chunk) (Scores, error) {
+		scored.Add(1)
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return Scores{OutputAttack: 1}, nil
+	}}
+	r := NewRunner(scorer, Options{
+		ChunkRunes: 2, OverlapRunes: 0, Workers: 2, QueueSize: 2,
+		Timeout: time.Second, TotalTimeout: 30 * time.Millisecond,
+	})
+	start := time.Now()
+	_, err := r.Classify(context.Background(), "abcdefghij")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("Classify took %v after the total timeout", elapsed)
+	}
+	if got := scored.Load(); got >= 5 {
+		t.Fatalf("scored %d chunks, want the total timeout to stop the scan early", got)
+	}
+}
+
 func TestRunnerScoresEmptyTextOnce(t *testing.T) {
 	called := 0
 	scorer := fakeScorer{name: "fake", fn: func(_ context.Context, c Chunk) (Scores, error) {

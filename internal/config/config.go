@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
 )
@@ -17,12 +18,17 @@ type Config struct {
 	Classifier ClassifierConfig `json:"classifier"`
 }
 
-// ClassifierConfig configures the optional classifier backend and thresholds.
+// ClassifierConfig configures the optional classifier backend, limits and
+// thresholds. Timeout and TotalTimeout are duration strings. Threads 0 uses
+// the model runtime default.
 type ClassifierConfig struct {
-	Backend    string             `json:"backend"`
-	Model      string             `json:"model"`
-	Tokenizer  string             `json:"tokenizer"`
-	Thresholds map[string]float64 `json:"thresholds"`
+	Backend      string             `json:"backend"`
+	Model        string             `json:"model"`
+	Tokenizer    string             `json:"tokenizer"`
+	Threads      int                `json:"threads"`
+	Timeout      string             `json:"timeout"`
+	TotalTimeout string             `json:"total_timeout"`
+	Thresholds   map[string]float64 `json:"thresholds"`
 }
 
 // Default returns the built-in configuration with Fortress-XS calibrated
@@ -30,8 +36,10 @@ type ClassifierConfig struct {
 func Default() Config {
 	return Config{
 		Classifier: ClassifierConfig{
-			Backend:    "off",
-			Thresholds: classifier.DefaultThresholds(),
+			Backend:      "off",
+			Timeout:      "2s",
+			TotalTimeout: "30s",
+			Thresholds:   classifier.DefaultThresholds(),
 		},
 	}
 }
@@ -74,6 +82,24 @@ func Parse(data []byte) (Config, error) {
 	for name := range cfg.Classifier.Thresholds {
 		if _, ok := defaults[name]; !ok {
 			return Config{}, fmt.Errorf("unknown classifier threshold output %q", name)
+		}
+	}
+	if cfg.Classifier.Threads < 0 {
+		return Config{}, fmt.Errorf("classifier threads must be >= 0, got %d", cfg.Classifier.Threads)
+	}
+	for _, field := range []struct {
+		name  string
+		value string
+	}{
+		{"timeout", cfg.Classifier.Timeout},
+		{"total_timeout", cfg.Classifier.TotalTimeout},
+	} {
+		d, err := time.ParseDuration(field.value)
+		if err != nil {
+			return Config{}, fmt.Errorf("classifier %s: %w", field.name, err)
+		}
+		if d <= 0 {
+			return Config{}, fmt.Errorf("classifier %s must be > 0, got %s", field.name, field.value)
 		}
 	}
 	return cfg, nil

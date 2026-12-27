@@ -45,6 +45,50 @@ func TestRunFixtures(t *testing.T) {
 	}
 }
 
+func TestRunInvalidLimits(t *testing.T) {
+	benign := filepath.Join("..", "..", "testdata", "benign", "plain.eml")
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"zero timeout", []string{"scan", "--timeout", "0s", benign}, "--timeout"},
+		{"negative timeout", []string{"scan", "--timeout", "-1s", benign}, "--timeout"},
+		{"bad timeout", []string{"scan", "--timeout", "soon", benign}, "timeout"},
+		{"zero total timeout", []string{"scan", "--total-timeout", "0s", benign}, "--total-timeout"},
+		{"negative total timeout", []string{"scan", "--total-timeout", "-1s", benign}, "--total-timeout"},
+		{"negative threads", []string{"scan", "--threads", "-1", benign}, "--threads"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(tc.args, &stdout, &stderr)
+			if code != 2 {
+				t.Fatalf("exit = %d, want 2 (stderr %q)", code, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q, want empty", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), tc.wantErr) {
+				t.Fatalf("stderr = %q, want %q", stderr.String(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestRunAcceptsLimits(t *testing.T) {
+	benign := filepath.Join("..", "..", "testdata", "benign", "plain.eml")
+	for _, args := range [][]string{
+		{"scan", "--timeout", "3s", "--total-timeout", "10s", "--threads", "2", benign},
+		{"scan", "--threads", "0", benign},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("args %v: exit = %d, stderr = %q", args, code, stderr.String())
+		}
+	}
+}
+
 func TestRunMalformedMIME(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bad.eml")

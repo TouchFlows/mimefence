@@ -211,10 +211,17 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
 )
+
+// stuckGrace is how long a native run may stay active after termination was
+// requested before the scorer is marked stuck.
+const stuckGrace = 100 * time.Millisecond
+
+var errRunStuck = errors.New("ONNX run is stuck after termination request; refusing new scores")
 
 type scorer struct {
 	mu        sync.Mutex
@@ -222,6 +229,7 @@ type scorer struct {
 	tokenizer *Tokenizer
 	active    int
 	closed    bool
+	stuck     bool
 }
 
 func open(cfg Config) (classifier.Scorer, error) {
@@ -273,6 +281,10 @@ func (s *scorer) Close() error {
 func (s *scorer) release() {
 	s.mu.Lock()
 	s.active--
+	if s.active == 0 {
+		// The stuck run returned, so the session is usable again.
+		s.stuck = false
+	}
 	s.releaseSessionLocked()
 	s.mu.Unlock()
 }
@@ -282,6 +294,14 @@ func (s *scorer) releaseSessionLocked() {
 		C.mf_close(s.session)
 		s.session = nil
 	}
+}
+
+func (s *scorer) markStuck() {
+	s.mu.Lock()
+	if s.active > 0 {
+		s.stuck = true
+	}
+	s.mu.Unlock()
 }
 
 // Score tokenizes one chunk and runs the model. ONNX Runtime Run is synchronous;
@@ -310,6 +330,10 @@ func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (classifier.
 		s.mu.Unlock()
 		return nil, errors.New("ONNX session is closed")
 	}
+	if s.stuck {
+		s.mu.Unlock()
+		return nil, errRunStuck
+	}
 	s.active++
 	session := s.session
 	s.mu.Unlock()
@@ -323,8 +347,10 @@ func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (classifier.
 	defer C.mf_release_run_options(session, runOptions)
 
 	terminated := make(chan struct{})
+	var graceTimer *time.Timer
 	stopCancel := context.AfterFunc(ctx, func() {
 		C.mf_terminate_run(session, runOptions)
+		graceTimer = time.AfterFunc(stuckGrace, s.markStuck)
 		close(terminated)
 	})
 	var scores [2]C.float
@@ -333,6 +359,9 @@ func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (classifier.
 		C.size_t(len(ids)), runOptions, &scores[0])
 	if !stopCancel() {
 		<-terminated
+	}
+	if graceTimer != nil {
+		graceTimer.Stop()
 	}
 	if cErr != nil {
 		defer C.free(unsafe.Pointer(cErr))
