@@ -114,6 +114,36 @@ func TestParseRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestMilterConfigDefaultsAndParse(t *testing.T) {
+	cfg := Default()
+	if cfg.Milter.Socket != "/var/spool/postfix/mimefence/mimefence.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "30s" {
+		t.Fatalf("milter defaults = %+v", cfg.Milter)
+	}
+	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" {
+		t.Fatalf("milter config = %+v", cfg.Milter)
+	}
+}
+
+func TestParseRejectsInvalidMilterConfig(t *testing.T) {
+	for _, raw := range []string{
+		`{"milter":{"mode":"enforce"}}`,
+		`{"milter":{"socket":""}}`,
+		`{"milter":{"socket":"   "}}`,
+		`{"milter":{"scan_timeout":"soon"}}`,
+		`{"milter":{"scan_timeout":"0s"}}`,
+		`{"milter":{"scan_timeout":"-1s"}}`,
+		`{"milter":{"unknown":1}}`,
+	} {
+		if _, err := Parse([]byte(raw)); err == nil {
+			t.Fatalf("Parse(%s) accepted invalid milter config", raw)
+		}
+	}
+}
+
 func TestLoadReadsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte(`{"classifier":{"thresholds":{"harmful":0.5}}}`), 0o600); err != nil {

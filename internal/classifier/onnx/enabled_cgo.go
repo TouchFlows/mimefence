@@ -17,6 +17,11 @@ typedef struct mf_session {
   OrtMemoryInfo* mem_info;
 } mf_session;
 
+static const char* mf_version(void) {
+  const OrtApiBase* base = OrtGetApiBase();
+  return base ? base->GetVersionString() : NULL;
+}
+
 static char* mf_strdup(const char* s) {
   if (!s) s = "unknown error";
   size_t n = strlen(s) + 1;
@@ -265,6 +270,14 @@ func open(cfg Config) (classifier.Scorer, error) {
 }
 
 func (s *scorer) Name() string { return "onnx" }
+
+// RuntimeVersion returns the linked ONNX Runtime version string.
+func RuntimeVersion() string {
+	if v := C.mf_version(); v != nil {
+		return C.GoString(v)
+	}
+	return "unknown"
+}
 
 // Close releases the ONNX Runtime session. It is safe to call more than once.
 // Close does not wait for an active Score call. If a native run does not return

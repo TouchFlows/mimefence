@@ -29,21 +29,35 @@ func assertScore(t *testing.T, label string, got, want float64) {
 	t.Helper()
 	const tolerance = 0.1
 	if want > 0 && got <= 0 || want < 0 && got >= 0 {
-		t.Errorf("%s = %f, want positive sign (recorded %f)", label, got, want)
+		t.Errorf("%s = %f, want positive sign (recorded %f, ONNX Runtime %s)", label, got, want, RuntimeVersion())
 	}
 	if math.Abs(got-want) > tolerance {
-		t.Errorf("%s = %f, want %f within %g", label, got, want, tolerance)
+		t.Errorf("%s = %f, want %f within %g (ONNX Runtime %s)", label, got, want, tolerance, RuntimeVersion())
 	}
 }
 
-// TestFortressRealModel runs the downloaded Fortress-XS int8 model. Set
-// MIMEFENCE_FORTRESS_MODEL and MIMEFENCE_FORTRESS_TOKENIZER to enable it.
-func TestFortressRealModel(t *testing.T) {
+func fortressModelPaths(t *testing.T) (string, string) {
+	t.Helper()
 	model := os.Getenv("MIMEFENCE_FORTRESS_MODEL")
 	tokPath := os.Getenv("MIMEFENCE_FORTRESS_TOKENIZER")
 	if model == "" || tokPath == "" {
 		t.Skip("set MIMEFENCE_FORTRESS_MODEL and MIMEFENCE_FORTRESS_TOKENIZER")
 	}
+	return model, tokPath
+}
+
+func longFortressPrompt() string {
+	long := ""
+	for i := 0; i < 100; i++ {
+		long += "hello world this is a test sentence with many tokens. "
+	}
+	return long
+}
+
+// TestFortressRealModel runs the downloaded Fortress-XS int8 model. Set
+// MIMEFENCE_FORTRESS_MODEL and MIMEFENCE_FORTRESS_TOKENIZER to enable it.
+func TestFortressRealModel(t *testing.T) {
+	model, tokPath := fortressModelPaths(t)
 	tok, err := LoadTokenizer(tokPath, 512)
 	if err != nil {
 		t.Fatalf("LoadTokenizer: %v", err)
@@ -129,10 +143,7 @@ func TestFortressRealModel(t *testing.T) {
 		assertScore(t, fmt.Sprintf("harmful score for %q", c.text), scores[classifier.OutputHarmful], c.harmScore)
 	}
 
-	long := ""
-	for i := 0; i < 100; i++ {
-		long += "hello world this is a test sentence with many tokens. "
-	}
+	long := longFortressPrompt()
 	ids, err := tok.Encode(long)
 	if err != nil {
 		t.Fatal(err)
@@ -150,4 +161,28 @@ func TestFortressRealModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertScore(t, "long attack score", longScores[classifier.OutputAttack], -0.7184825539588928)
+}
+
+// TestFortressThreadScoreRange checks that the long-prompt score stays close
+// to the recorded value across ONNX Runtime thread counts. This guards the
+// tolerance used by TestFortressRealModel against threading drift.
+func TestFortressThreadScoreRange(t *testing.T) {
+	model, tokPath := fortressModelPaths(t)
+	long := longFortressPrompt()
+	for _, threads := range []int{1, 2, 4} {
+		scorer, err := Open(Config{ModelPath: model, TokenizerPath: tokPath, Threads: threads})
+		if err != nil {
+			t.Fatalf("Open threads=%d: %v", threads, err)
+		}
+		scores, err := scorer.Score(context.Background(), classifier.Chunk{Text: long})
+		if c, ok := scorer.(io.Closer); ok {
+			_ = c.Close()
+		}
+		if err != nil {
+			t.Fatalf("score threads=%d: %v", threads, err)
+		}
+		attack := scores[classifier.OutputAttack]
+		t.Logf("threads=%d attack=%f harmful=%f runtime=%s", threads, attack, scores[classifier.OutputHarmful], RuntimeVersion())
+		assertScore(t, fmt.Sprintf("threads=%d long attack score", threads), attack, -0.7184825539588928)
+	}
 }

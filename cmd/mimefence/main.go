@@ -10,16 +10,12 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
-	"github.com/TouchFlows/mimefence/internal/classifier"
-	"github.com/TouchFlows/mimefence/internal/classifier/onnx"
-	"github.com/TouchFlows/mimefence/internal/config"
 	"github.com/TouchFlows/mimefence/internal/inspect"
 	"github.com/TouchFlows/mimefence/internal/message"
 )
 
-const usage = "usage: mimefence scan [--config path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration] <file.eml>"
+const usage = "usage: mimefence scan [--config path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration] <file.eml>\n       mimefence milter [--config path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration] [--socket path] [--mode shadow] [--scan-timeout duration]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -34,100 +30,44 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) < 1 || args[0] != "scan" {
+	if len(args) < 1 {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
+	switch args[0] {
+	case "scan":
+		return runScan(ctx, args[1:], stdout, stderr)
+	case "milter":
+		return runMilter(ctx, args[1:], stderr)
+	default:
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+}
+
+func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	configPath := fs.String("config", "", "path to JSON config file")
-	backendFlag := fs.String("classifier", "", "classifier backend: off or onnx (default from config)")
-	modelPath := fs.String("model", "", "path to ONNX model (default from config)")
-	tokenizerPath := fs.String("tokenizer", "", "path to HuggingFace tokenizer.json (default from config)")
-	timeoutFlag := fs.Duration("timeout", 0, "per-chunk classifier timeout (default from config)")
-	totalTimeoutFlag := fs.Duration("total-timeout", 0, "total classifier timeout per scan (default from config)")
-	threadsFlag := fs.Int("threads", 0, "ONNX Runtime thread count (default from config; 0 uses runtime default)")
-	if err := fs.Parse(args[1:]); err != nil {
+	scanF := addScanFlags(fs)
+	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	set := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-
-	cfg := config.Default()
-	if *configPath != "" {
-		var err error
-		cfg, err = config.Load(*configPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "mimefence: config: %v\n", err)
-			return 2
-		}
-	}
-	backend := cfg.Classifier.Backend
-	if *backendFlag != "" {
-		backend = *backendFlag
-	}
-	model := cfg.Classifier.Model
-	if *modelPath != "" {
-		model = *modelPath
-	}
-	tokenizer := cfg.Classifier.Tokenizer
-	if *tokenizerPath != "" {
-		tokenizer = *tokenizerPath
-	}
-	timeout, err := time.ParseDuration(cfg.Classifier.Timeout)
+	cfg, err := loadConfig(*scanF.configPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "mimefence: config: classifier timeout: %v\n", err)
+		fmt.Fprintf(stderr, "mimefence: %v\n", err)
 		return 2
 	}
-	if set["timeout"] {
-		if *timeoutFlag <= 0 {
-			fmt.Fprintf(stderr, "mimefence: --timeout must be > 0, got %s\n", *timeoutFlag)
-			return 2
-		}
-		timeout = *timeoutFlag
-	}
-	totalTimeout, err := time.ParseDuration(cfg.Classifier.TotalTimeout)
+	opts, closer, err := resolveScanner(cfg, fs, scanF)
 	if err != nil {
-		fmt.Fprintf(stderr, "mimefence: config: classifier total_timeout: %v\n", err)
+		fmt.Fprintf(stderr, "mimefence: %v\n", err)
 		return 2
 	}
-	if set["total-timeout"] {
-		if *totalTimeoutFlag <= 0 {
-			fmt.Fprintf(stderr, "mimefence: --total-timeout must be > 0, got %s\n", *totalTimeoutFlag)
-			return 2
-		}
-		totalTimeout = *totalTimeoutFlag
-	}
-	threads := cfg.Classifier.Threads
-	if set["threads"] {
-		if *threadsFlag < 0 {
-			fmt.Fprintf(stderr, "mimefence: --threads must be >= 0, got %d\n", *threadsFlag)
-			return 2
-		}
-		threads = *threadsFlag
-	}
-
-	opts := inspect.Options{Thresholds: cfg.Classifier.Thresholds}
-	switch backend {
-	case "", "off":
-	case "onnx":
-		scorer, err := onnx.Open(onnx.Config{ModelPath: model, TokenizerPath: tokenizer, Threads: threads})
-		if err != nil {
-			scorer = classifier.UnavailableScorer{Backend: "onnx", Err: err}
-		} else if closer, ok := scorer.(io.Closer); ok {
-			defer func() { _ = closer.Close() }()
-		}
-		runnerOpts := classifier.DefaultOptions()
-		runnerOpts.Timeout = timeout
-		runnerOpts.TotalTimeout = totalTimeout
-		opts.Classifier = classifier.NewRunner(scorer, runnerOpts)
-	default:
-		fmt.Fprintf(stderr, "mimefence: unknown classifier backend %q\n", backend)
-		return 2
+	if closer != nil {
+		defer func() { _ = closer.Close() }()
 	}
 
 	path := fs.Arg(0)

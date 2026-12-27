@@ -13,8 +13,8 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
 ## Status
 
 Phases 1 and 2 are done: core scanner, CLI, optional classifier interface,
-chunked bounded runner and optional ONNX Runtime CGO backend. The core builds
-without CGO. Phase 3 MTA integration is next; there is no Milter yet.
+chunked bounded runner and optional ONNX Runtime CGO backend. Phase 3 adds the
+shadow Milter adapter, but it is not deployed. The core builds without CGO.
 
 ## Use
 
@@ -59,9 +59,85 @@ MIMEFENCE_FORTRESS_TOKENIZER=tokenizer.json \
 CGO_ENABLED=1 go test -tags onnx ./internal/classifier/onnx
 ```
 
+Use ONNX Runtime 1.30.0 locally, the same version as CI, so local score
+checks match CI. The real-model test prints the linked runtime version when a
+score check fails.
+
 The scanner emits `schema_version`, `status` (`clean`, `suspicious` or
 `unavailable`) and explainable `findings`. A finding has a rule ID, category,
 severity, short evidence excerpt and location.
+
+## Milter (Phase 3)
+
+`mimefence milter` serves a Postfix before-queue Milter on a Unix socket. It
+runs in shadow mode only: it adds informational `X-MIMEFence-*` headers to
+scanned mail and never changes delivery. It does not reject, discard or defer
+mail.
+
+```
+mimefence milter [--config path] [--socket path] [--mode shadow]
+  [--scan-timeout duration] [--classifier off|onnx] [--model path]
+  [--tokenizer path] [--threads n] [--timeout duration]
+  [--total-timeout duration]
+```
+
+`--config` loads both the `classifier` and `milter` sections. `--socket`,
+`--mode` and `--scan-timeout` override `milter.socket`, `milter.mode` and
+`milter.scan_timeout`. Defaults are
+`/var/spool/postfix/mimefence/mimefence.sock`, `shadow` and `30s`. `--mode`
+accepts only `shadow`. The classifier flags match `mimefence scan`.
+
+Behavior:
+
+- Only external inbound mail is scanned. That means the trusted Postfix
+  port-25 service (`{daemon_port}` is `25`) without SASL authentication
+  (`{auth_authen}` is empty). The `From:` domain and message headers are never
+  used to decide this.
+- When Postfix grants change-header action, every handled message has
+  sender-supplied `X-MIMEFence-*` headers removed (case-insensitive). This
+  applies to non-external mail passed to the Milter as well.
+- Scanned mail gets these headers when Postfix grants add-header action, and
+  only when change-header action was granted or no reserved header was
+  present:
+  - `X-MIMEFence-Version: 1`
+  - `X-MIMEFence-Mode: shadow`
+  - `X-MIMEFence-Status: clean`, `suspicious` or `unavailable`
+  - `X-MIMEFence-Findings: <count>`
+  - `X-MIMEFence-Rules: <comma-separated rule IDs>` (only when findings exist)
+- Non-external mail is not scanned and gets no `X-MIMEFence-*` result headers.
+- A timeout, scanner error, panic or MIME parse failure is reported as
+  `unavailable`, never `clean`. Delivery always continues.
+- If change-header action is not granted and a sender-supplied reserved header
+  is present, no result headers are added, so a forged header is not left next
+  to a valid result.
+- It never adds, removes or changes `ARC-*` headers, signed headers such as
+  `DKIM-Signature`, or body content.
+
+Install notes:
+
+- Put the binary at `/usr/local/bin/mimefence` and the config at
+  `/etc/mimefence/mimefence.json`. Use absolute model and tokenizer paths in
+  that config. The service runs as user `mimefence` with group `postfix`, so
+  the config and model files must be readable by that user or group.
+- Create the `mimefence` system user with primary group `postfix`, for example:
+  `useradd --system --no-create-home --shell /usr/sbin/nologin --gid postfix mimefence`.
+- `packaging/systemd/mimefence-milter.tmpfiles.conf` creates
+  `/var/spool/postfix/mimefence` as `mimefence:postfix` with mode `0750`. The
+  Milter creates the socket there with mode `0660`, so only `mimefence` and
+  group `postfix` can connect.
+- The unit uses `ProtectSystem=strict` and grants write access only to
+  `/var/spool/postfix/mimefence`.
+
+For Postfix, attach the Milter only to the port-25 `smtpd` service, after
+OpenDKIM and OpenDMARC, for example:
+
+```
+-o smtpd_milters=inet:localhost:8891,local:opendmarc/opendmarc.sock,local:mimefence/mimefence.sock
+```
+
+Do not change the global `smtpd_milters`. This repository does not apply the
+Postfix change. Signed-mail verification through DKIM, Amavis reinjection and
+Dovecot delivery must be checked on the host before enabling it.
 
 ## Continuous integration
 
