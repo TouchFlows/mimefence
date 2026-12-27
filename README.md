@@ -141,8 +141,6 @@ Install notes:
   group `postfix` can connect.
 - The unit uses `ProtectSystem=strict` and grants write access only to
   `/var/spool/postfix/mimefence`.
-- A host smoke-check script is included at `docs/smoke-signed-mail.sh` for the
-  signed-mail path.
 
 Clean-host install, run as root on the mail host after Postfix is installed:
 
