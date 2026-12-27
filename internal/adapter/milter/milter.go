@@ -644,10 +644,6 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := s.w.Flush(); err != nil {
-		return err
-	}
-
 	event := telemetry.AuditEvent{
 		QueueID:      queueID,
 		External:     external,
@@ -664,6 +660,10 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		event.DurationMs = elapsed.Milliseconds()
 	}
 	s.server.cfg.AuditLog(event)
+
+	if err := s.w.Flush(); err != nil {
+		return err
+	}
 
 	s.resetMessage()
 	s.clearMessageMacros()
