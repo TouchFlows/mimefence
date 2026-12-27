@@ -114,6 +114,9 @@ Behavior:
 - If a message exceeds `max_message_bytes`, buffering stops at the limit and
   the scan is skipped. External mail gets `X-MIMEFence-Status: unavailable`
   and delivery continues.
+- If too many sender-supplied `X-MIMEFence-*` headers arrive to track safely,
+  delivery still continues, but no result headers are added. This keeps
+  untracked forged headers from being mixed with a valid result.
 - If `max_connections` connections are active, a new connection is closed at
   once. With Postfix `milter_default_action = accept`, delivery continues
   without MIMEFence headers. An existing connection keeps working.
@@ -136,6 +139,8 @@ Install notes:
   group `postfix` can connect.
 - The unit uses `ProtectSystem=strict` and grants write access only to
   `/var/spool/postfix/mimefence`.
+- A host smoke-check script is included at `docs/smoke-signed-mail.sh` for the
+  signed-mail path.
 
 Clean-host install, run as root on the mail host after Postfix is installed:
 
