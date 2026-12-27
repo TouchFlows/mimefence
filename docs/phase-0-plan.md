@@ -1,0 +1,111 @@
+# MIMEFence plan
+
+Source: `MIMEFence-agent-handoff.md` (27 Dec 2026). This file turns it into
+work that can be carried out in order. One phase per chat; do not start a
+phase before the previous one is reviewed.
+
+## Fixed choices
+
+- Name: MIMEFence. Product: local-first prompt-injection scanner for mail and
+  documents before AI ingestion.
+- Go module: `github.com/TouchFlows/mimefence`.
+- Licence: Apache-2.0 for the code. Model weights and test data stay separate
+  artefacts with their own licence records.
+- Core stays MTA-neutral. The Milter adapter depends on the core, never the
+  reverse. No CGO in the core: parser, rules, scoring, CLI and tests build and
+  run without ONNX Runtime.
+- First deployment: external inbound mail only, shadow mode, fail-open for
+  delivery, `unavailable` is never reported as `clean`.
+
+## Target
+
+- Mail server: iRedMail on Ubuntu 24.04, 12+ cores, no GPU. **Host not yet
+  named.** Confirm which fleet host runs iRedMail before Phase 0.
+- Unknowns that Phase 0 must settle: Postfix version and `master.cf`
+  overrides; Amavis version, ports, policy banks and reinjection path;
+  DKIM/ARC verification and signing component; existing Milter configuration
+  and order; Dovecot delivery mode (LMTP or LDA) and Sieve status; iRedMail
+  release and local customisations; mail volume, size limits, peak
+  concurrency; whether outbound mail crosses the Amavis reinjection service.
+
+## Phases
+
+### Phase 0: read-only inventory (next)
+
+No packages installed, no models downloaded, no Postfix, Amavis, Dovecot or
+iRedMail file edited, no service restarted, no mail flow changed.
+
+Collect on the mail host:
+
+- `postconf -n`, `postconf -M`, `postconf -P`
+- `amavisd -V`, Amavis policy banks and reinjection settings
+- `doveconf -n`, delivery mode and Sieve settings
+- existing Milter configuration (Postfix `smtpd_milters`, `non_smtpd_milters`,
+  `milter_default_action`)
+- DKIM/ARC setup: Amavis, OpenDKIM, or other
+- CPU, memory, disk, mail volume and message size limits
+
+Deliverable: the eight items listed under "Agent instructions" in the
+handoff, ending with a recommended external-only integration point, the
+DKIM/ARC consequences, and a proposed change list with a rollback plan that
+is not applied.
+
+Decision this phase unlocks: which integration point (Milter on Amavis
+reinjection, Milter on port-25 ingress, Amavis policy-bank integration, or a
+separate after-queue filter).
+
+### Phase 1: core scanner and CLI
+
+MIME parsing, separate representations for visible text, hidden text, raw
+HTML evidence and normalised classifier input; HTML hidden-content and
+Unicode obfuscation checks; deterministic pattern checks; structured
+findings and verdicts; CLI scan of `.eml` files; versioned sanitized test
+corpus and benchmark harness. No Milter, no ONNX.
+
+Exit: `mimefence scan file.eml` returns a structured verdict and can run with
+no classifier.
+
+### Phase 2: classifier
+
+Classifier interface behind an optional backend; evaluate Fortress-XS v1
+and Fortress-Base on the real host; ONNX Runtime via CGO only in this
+optional build; chunking with overlap and offset mapping; bounded queue,
+concurrency and timeout; thresholds calibrated against benign and attack
+corpora. Raw model scores are not probabilities.
+
+### Phase 3: MTA integration
+
+Implement the adapter chosen in Phase 0; external inbound traffic only,
+using trusted Postfix service boundaries and never the `From:` domain or a
+sender-supplied `X-MIMEFence-*` header; verify DKIM/ARC, Amavis reinjection
+and Dovecot header propagation with signed test mail; deploy shadow mode
+only.
+
+### Phase 4: production observation
+
+Agreed observation period; review false positives and negatives; tune rules
+and thresholds; check latency and resource use; alert on partial and
+unavailable scans.
+
+### Phase 5: user-facing protection
+
+Trusted `X-MIMEFence-*` headers; optional Dovecot Sieve rules; user guidance;
+Roundcube work only once the header contract is stable.
+
+### Phase 6: FOSS release
+
+Generalize adapter boundaries; publish architecture, threat model, model
+provenance and benchmark method; reproducible builds and CI; SBOM and
+licence checks; signed releases; external security review before claiming
+production-grade protection. Also the GitHub namespace, domain, package
+registry and trademark checks named in the handoff.
+
+## Definition of done for the first useful release
+
+The twelve conditions in section 17 of the handoff.
+
+## Open questions for Mark
+
+1. Which host runs the iRedMail server for the first deployment?
+2. Where should the local working copy live on pop-mtamis?
+3. Start Phase 0 now, and should it run on that host in this project?
