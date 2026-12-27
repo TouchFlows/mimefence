@@ -1,0 +1,16 @@
+# MIMEFence Postfix settings for /etc/postfix/main.cf.
+#
+# Attach the Milter itself in master.cf on the port-25 smtpd service only,
+# after OpenDKIM and OpenDMARC:
+#   -o smtpd_milters=inet:localhost:8891,local:opendmarc/opendmarc.sock,local:mimefence/mimefence.sock
+# Do not change the global smtpd_milters: non_smtpd_milters and the 10028
+# listener inherit it.
+
+# Milter protocol v6 and fail-open default action.
+milter_protocol = 6
+milter_default_action = accept
+
+# Send the {daemon_port} macro. MIMEFence uses it to detect the external
+# port-25 service; {daemon_port} is not in Postfix's default connect macros
+# on every version, so add it explicitly.
+milter_connect_macros = j {daemon_name} {daemon_addr} v {daemon_port} _
