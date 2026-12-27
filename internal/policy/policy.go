@@ -218,6 +218,12 @@ func statusValue(status verdict.Status) string {
 	}
 }
 
+// RuleList returns the sanitized, deduplicated, comma-separated rule IDs for
+// the given findings. It is safe to include in audit records and headers.
+func RuleList(findings []verdict.Finding) string {
+	return ruleList(findings)
+}
+
 func ruleList(findings []verdict.Finding) string {
 	seen := make(map[string]bool, len(findings))
 	ids := make([]string, 0, len(findings))

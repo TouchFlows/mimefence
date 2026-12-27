@@ -11,9 +11,10 @@ import (
 
 	"github.com/TouchFlows/mimefence/internal/adapter/milter"
 	"github.com/TouchFlows/mimefence/internal/policy"
+	"github.com/TouchFlows/mimefence/internal/telemetry"
 )
 
-const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
+const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--audit-log path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
 
 func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("milter", flag.ContinueOnError)
@@ -24,6 +25,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	scanTimeoutFlag := fs.Duration("scan-timeout", 0, "whole-scan timeout per message (default from config)")
 	maxMessageFlag := fs.Int("max-message-bytes", 0, "maximum buffered message bytes (0 uses the default from config)")
 	maxConnectionsFlag := fs.Int("max-connections", 0, "maximum concurrent Milter connections (0 uses the default from config)")
+	auditLogFlag := fs.String("audit-log", "", "path to audit log file (JSON lines; empty disables)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -98,6 +100,10 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 			cfg.Milter.MaxConnections = *maxConnectionsFlag
 		}
 	}
+	auditPath := cfg.Milter.AuditLog
+	if set["audit-log"] {
+		auditPath = *auditLogFlag
+	}
 	if cfg.Milter.MaxMessageBytes <= 0 {
 		fmt.Fprintf(stderr, "mimefence: config: milter max_message_bytes must be > 0, got %d\n", cfg.Milter.MaxMessageBytes)
 		return 2
@@ -108,10 +114,26 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 
 	logger := log.New(stderr, "mimefence-milter: ", log.LstdFlags|log.LUTC)
+
+	auditLog := func(telemetry.AuditEvent) {}
+	var auditCloser io.Closer
+	if strings.TrimSpace(auditPath) != "" {
+		al, f, err := telemetry.OpenAuditLog(auditPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "mimefence: audit log: %v\n", err)
+			return 2
+		}
+		auditLog = al.Log
+		auditCloser = f
+	}
+	if auditCloser != nil {
+		defer func() { _ = auditCloser.Close() }()
+	}
+
 	srv, err := milter.New(milter.Config{
-		Socket:          cfg.Milter.Socket,
-		Mode:            cfg.Milter.Mode,
-		RecipientPolicies:  func() []policy.RecipientRule {
+		Socket: cfg.Milter.Socket,
+		Mode:   cfg.Milter.Mode,
+		RecipientPolicies: func() []policy.RecipientRule {
 			out := make([]policy.RecipientRule, 0, len(cfg.Milter.RecipientPolicies))
 			for _, p := range cfg.Milter.RecipientPolicies {
 				out = append(out, policy.RecipientRule{Pattern: p.Match, Mode: p.Mode})
@@ -123,6 +145,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		MaxConnections:  cfg.Milter.MaxConnections,
 		Scan:            milter.Scanner(opts),
 		Logf:            logger.Printf,
+		AuditLog:        auditLog,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
@@ -136,4 +159,3 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	logger.Printf("stopped")
 	return 0
 }
-

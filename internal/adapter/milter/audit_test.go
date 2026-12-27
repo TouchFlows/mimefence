@@ -1,0 +1,184 @@
+package milter
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+
+	"github.com/TouchFlows/mimefence/internal/policy"
+	"github.com/TouchFlows/mimefence/internal/telemetry"
+	"github.com/TouchFlows/mimefence/internal/verdict"
+)
+
+func TestAuditLogCleanExternal(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeShadow,
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+	})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{
+		{"Content-Type", "text/plain"},
+	}, []byte("Hello"), 1)
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("last response = %v", responses[len(responses)-1].cmd)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("audit events = %d, want 1", len(events))
+	}
+	e := events[0]
+	if e.QueueID != "QID123" {
+		t.Fatalf("queue id = %q", e.QueueID)
+	}
+	if !e.External {
+		t.Fatal("external = false")
+	}
+	if e.Mode != policy.ModeShadow {
+		t.Fatalf("mode = %q", e.Mode)
+	}
+	if !e.Scanned {
+		t.Fatal("scanned = false")
+	}
+	if e.Status != string(verdict.StatusClean) {
+		t.Fatalf("status = %q", e.Status)
+	}
+	if e.Findings != 0 {
+		t.Fatalf("findings = %d", e.Findings)
+	}
+	if e.Action != "continue" {
+		t.Fatalf("action = %q", e.Action)
+	}
+	if !e.HeadersAdded {
+		t.Fatal("headers not added")
+	}
+	if len(e.Recipients) != 1 {
+		t.Fatalf("recipients = %v", e.Recipients)
+	}
+	// Ensure it serializes as JSON without message content.
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) == "" {
+		t.Fatal("empty json")
+	}
+}
+
+func TestAuditLogNonExternalNotScanned(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeShadow,
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+	})
+	c := newTestClient(t, sock)
+	_ = c.message("587", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("audit events = %d, want 1", len(events))
+	}
+	if events[0].External {
+		t.Fatal("external = true")
+	}
+	if events[0].Scanned {
+		t.Fatal("scanned = true")
+	}
+	if events[0].Status != "" {
+		t.Fatalf("status = %q", events[0].Status)
+	}
+}
+
+func TestAuditLogEnforceReject(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeEnforce,
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{{RuleID: "r1", Category: verdict.CategoryInstructionPattern, Severity: verdict.SeverityHigh, Title: "t"}})
+		},
+	})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	if responses[len(responses)-1].cmd != respReject {
+		t.Fatalf("last response = %v, want reject", responses[len(responses)-1].cmd)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 || events[0].Action != "reject" {
+		t.Fatalf("events = %+v", events)
+	}
+	if events[0].Status != string(verdict.StatusSuspicious) {
+		t.Fatalf("status = %q", events[0].Status)
+	}
+}
+
+func TestAuditLogQuarantineTempfail(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeQuarantine,
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{{RuleID: "r1", Category: verdict.CategoryInstructionPattern, Severity: verdict.SeverityHigh, Title: "t"}})
+		},
+	})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	if responses[len(responses)-1].cmd != respTempfail {
+		t.Fatalf("last response = %v, want tempfail", responses[len(responses)-1].cmd)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 || events[0].Action != "tempfail" {
+		t.Fatalf("events = %+v", events)
+	}
+}
+
+func TestAuditLogSkipRecipient(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode:              policy.ModeShadow,
+		RecipientPolicies: []policy.RecipientRule{{Pattern: "*", Mode: policy.ModeSkip}},
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+	})
+	c := newTestClient(t, sock)
+	_ = c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) == 0 {
+		t.Fatal("no audit event")
+	}
+	if events[len(events)-1].Scanned {
+		t.Fatal("scanned = true for skip")
+	}
+}

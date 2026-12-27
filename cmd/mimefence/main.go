@@ -15,7 +15,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/message"
 )
 
-const usage = "usage: mimefence scan [--config path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration] <file.eml>\n       mimefence milter [--config path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n]\n       mimefence health [--socket path]"
+const usage = "usage: mimefence scan [--config path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration] <file.eml>\n       mimefence milter [--config path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--audit-log path]\n       mimefence health [--socket path]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))

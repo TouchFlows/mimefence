@@ -30,12 +30,13 @@ type RecipientPolicy struct {
 // MilterConfig configures the Postfix Milter adapter. Mode is shadow or enforce.
 // ScanTimeout is a duration string that bounds one whole scan.
 type MilterConfig struct {
-	Socket           string            `json:"socket"`
-	Mode             string            `json:"mode"`
+	Socket            string            `json:"socket"`
+	Mode              string            `json:"mode"`
 	RecipientPolicies []RecipientPolicy `json:"recipient_policies"`
-	ScanTimeout      string            `json:"scan_timeout"`
-	MaxMessageBytes  int               `json:"max_message_bytes"`
-	MaxConnections   int               `json:"max_connections"`
+	ScanTimeout       string            `json:"scan_timeout"`
+	MaxMessageBytes   int               `json:"max_message_bytes"`
+	MaxConnections    int               `json:"max_connections"`
+	AuditLog          string            `json:"audit_log"`
 }
 
 // ClassifierConfig configures the optional classifier backend, limits and

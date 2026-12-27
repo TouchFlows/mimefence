@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/TouchFlows/mimefence/internal/policy"
+	"github.com/TouchFlows/mimefence/internal/telemetry"
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
@@ -90,6 +91,11 @@ type Config struct {
 	Scan ScanFunc
 	// Logf receives safe operational logs. Message content is never logged.
 	Logf func(format string, args ...any)
+	// AuditLog receives one structured audit record per handled message. Nil
+	// disables audit logging. Message content is never included. Custom
+	// callbacks must be safe for concurrent use: they are called from one
+	// goroutine per connection.
+	AuditLog func(telemetry.AuditEvent)
 }
 
 // Server is a Milter server.
@@ -159,6 +165,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
+	}
+	if cfg.AuditLog == nil {
+		cfg.AuditLog = func(telemetry.AuditEvent) {}
 	}
 	return &Server{cfg: cfg, metrics: metrics{}}, nil
 }
@@ -324,7 +333,7 @@ type session struct {
 	negotiated bool
 	actions    uint32
 	macros     map[string]string
-	recipients   []string
+	recipients []string
 
 	headers          []header
 	reserved         map[string]reservedHeader
@@ -552,6 +561,8 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		mode = s.effectiveMode()
 	}
 	scan := external && mode != "" && mode != policy.ModeSkip
+	recipients := append([]string(nil), s.recipients...)
+	queueID := s.macros["i"]
 
 	var (
 		v       verdict.Verdict
@@ -572,6 +583,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	// even for mail that is not scanned. If removal is not possible, do not add
 	// our own headers: leaving a spoofed header next to a valid result is worse.
 	canAdd := true
+	headersAdded := false
 	if s.actions&actionChangeHeaders != 0 {
 		if err := s.writeDeleteReservedHeaders(); err != nil {
 			return err
@@ -590,6 +602,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 				return err
 			}
 		}
+		headersAdded = true
 	}
 	if scan {
 		s.server.cfg.Logf("scan queue=%q status=%s findings=%d duration_ms=%d mode=%s",
@@ -605,15 +618,18 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		}
 	}
 	// In enforce/quarantine mode, suspicious mail is rejected/tempfailed; everything else continues.
+	action := "continue"
 	if scan && v.Status == verdict.StatusSuspicious {
 		switch mode {
 		case policy.ModeEnforce:
 			atomic.AddUint64(&s.server.metrics.rejected, 1)
+			action = "reject"
 			if err := s.writePacket(respReject, nil); err != nil {
 				return err
 			}
 		case policy.ModeQuarantine:
 			atomic.AddUint64(&s.server.metrics.tempfailed, 1)
+			action = "tempfail"
 			if err := s.writePacket(respTempfail, nil); err != nil {
 				return err
 			}
@@ -630,6 +646,24 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	if err := s.w.Flush(); err != nil {
 		return err
 	}
+
+	event := telemetry.AuditEvent{
+		QueueID:      queueID,
+		External:     external,
+		Mode:         mode,
+		Recipients:   recipients,
+		Scanned:      scan,
+		Action:       action,
+		HeadersAdded: headersAdded,
+	}
+	if scan {
+		event.Status = string(v.Status)
+		event.Findings = len(v.Findings)
+		event.Rules = policy.RuleList(v.Findings)
+		event.DurationMs = elapsed.Milliseconds()
+	}
+	s.server.cfg.AuditLog(event)
+
 	s.resetMessage()
 	s.clearMessageMacros()
 	return nil
