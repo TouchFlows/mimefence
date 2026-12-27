@@ -129,6 +129,9 @@ Install notes:
   group `postfix` can connect.
 - The unit uses `ProtectSystem=strict` and grants write access only to
   `/var/spool/postfix/mimefence`.
+- `ProtectHome=true` and `ProtectSystem=strict` make `/home`, `/root` and most of
+  the filesystem read-only. Keep config and model paths under `/etc`, `/opt`,
+  `/var/lib` or `/usr/local`, not under a home directory.
 
 Clean-host install, run as root on the mail host after Postfix is installed:
 
