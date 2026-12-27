@@ -226,6 +226,12 @@ host, port, sender, recip, path = sys.argv[1:]
 with open(path, encoding="utf-8") as f:
     data = f.read()
 with smtplib.SMTP(host, int(port), timeout=30) as smtp:
+    smtp.ehlo()
+    try:
+        smtp.starttls()
+        smtp.ehlo()
+    except Exception:
+        pass
     smtp.sendmail(sender, [recip], data)
 PY
     then
@@ -347,8 +353,7 @@ if [ "$FAIL_OPEN" = "1" ]; then
         if systemctl is-active --quiet "$SERVICE"; then
             note "Milter restarted successfully after fail-open check"
         else
-            echo "FAIL: Milter did not restart after fail-open check" >&2
-            exit 1
+            fail "Milter did not restart after fail-open check"
         fi
     fi
     note "Fail-open check passed: delivery succeeded while Milter stopped"
