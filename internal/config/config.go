@@ -24,9 +24,11 @@ type Config struct {
 // MilterConfig configures the Postfix Milter adapter. Mode is shadow only in
 // Phase 3. ScanTimeout is a duration string that bounds one whole scan.
 type MilterConfig struct {
-	Socket      string `json:"socket"`
-	Mode        string `json:"mode"`
-	ScanTimeout string `json:"scan_timeout"`
+	Socket          string `json:"socket"`
+	Mode            string `json:"mode"`
+	ScanTimeout     string `json:"scan_timeout"`
+	MaxMessageBytes int    `json:"max_message_bytes"`
+	MaxConnections  int    `json:"max_connections"`
 }
 
 // ClassifierConfig configures the optional classifier backend, limits and
@@ -53,9 +55,11 @@ func Default() Config {
 			Thresholds:   classifier.DefaultThresholds(),
 		},
 		Milter: MilterConfig{
-			Socket:      "/var/spool/postfix/mimefence/mimefence.sock",
-			Mode:        policy.ModeShadow,
-			ScanTimeout: "30s",
+			Socket:          "/var/spool/postfix/mimefence/mimefence.sock",
+			Mode:            policy.ModeShadow,
+			ScanTimeout:     "30s",
+			MaxMessageBytes: policy.DefaultMilterMaxMessageBytes,
+			MaxConnections:  policy.DefaultMilterMaxConnections,
 		},
 	}
 }
@@ -133,6 +137,18 @@ func Parse(data []byte) (Config, error) {
 	}
 	if d <= 0 {
 		return Config{}, fmt.Errorf("milter scan_timeout must be > 0, got %s", cfg.Milter.ScanTimeout)
+	}
+	if cfg.Milter.MaxMessageBytes < 0 {
+		return Config{}, fmt.Errorf("milter max_message_bytes must be > 0, got %d", cfg.Milter.MaxMessageBytes)
+	}
+	if cfg.Milter.MaxMessageBytes == 0 {
+		cfg.Milter.MaxMessageBytes = policy.DefaultMilterMaxMessageBytes
+	}
+	if cfg.Milter.MaxConnections < 0 {
+		return Config{}, fmt.Errorf("milter max_connections must be > 0, got %d", cfg.Milter.MaxConnections)
+	}
+	if cfg.Milter.MaxConnections == 0 {
+		cfg.Milter.MaxConnections = policy.DefaultMilterMaxConnections
 	}
 	return cfg, nil
 }

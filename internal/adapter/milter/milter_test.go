@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -56,62 +57,103 @@ type testClient struct {
 	r    *bufio.Reader
 }
 
-func newTestClient(t *testing.T, sock string) *testClient {
+func dialTestClient(t *testing.T, sock string) (*testClient, error) {
 	t.Helper()
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		t.Fatal(err)
+	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		conn.Close()
+		return nil, err
 	}
-	t.Cleanup(func() { conn.Close() })
 	c := &testClient{t: t, conn: conn, r: bufio.NewReader(conn)}
-	c.handshake()
+	if err := c.handshakeErr(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+func newTestClient(t *testing.T, sock string) *testClient {
+	t.Helper()
+	c, err := dialTestClient(t, sock)
+	if err != nil {
+		t.Fatalf("connect to milter: %v", err)
+	}
+	t.Cleanup(func() { c.conn.Close() })
 	return c
+}
+
+func (c *testClient) sendPacket(cmd byte, data []byte) error {
+	var hdr [5]byte
+	binary.BigEndian.PutUint32(hdr[:4], uint32(len(data)+1))
+	hdr[4] = cmd
+	_, err := c.conn.Write(append(hdr[:], data...))
+	return err
 }
 
 func (c *testClient) send(cmd byte, data []byte) {
 	c.t.Helper()
-	var hdr [5]byte
-	binary.BigEndian.PutUint32(hdr[:4], uint32(len(data)+1))
-	hdr[4] = cmd
-	if _, err := c.conn.Write(append(hdr[:], data...)); err != nil {
+	if err := c.sendPacket(cmd, data); err != nil {
 		c.t.Fatalf("write packet: %v", err)
 	}
 }
 
-func (c *testClient) read() (byte, []byte) {
-	c.t.Helper()
+func (c *testClient) readPacket() (byte, []byte, error) {
 	var hdr [4]byte
 	if _, err := io.ReadFull(c.r, hdr[:]); err != nil {
-		c.t.Fatalf("read packet header: %v", err)
+		return 0, nil, fmt.Errorf("read packet header: %w", err)
 	}
 	n := binary.BigEndian.Uint32(hdr[:])
 	buf := make([]byte, n)
 	if _, err := io.ReadFull(c.r, buf); err != nil {
-		c.t.Fatalf("read packet data: %v", err)
+		return 0, nil, fmt.Errorf("read packet data: %w", err)
 	}
-	return buf[0], buf[1:]
+	if len(buf) == 0 {
+		return 0, nil, errors.New("empty packet")
+	}
+	return buf[0], buf[1:], nil
 }
 
-func (c *testClient) handshake() {
+func (c *testClient) read() (byte, []byte) {
 	c.t.Helper()
+	cmd, data, err := c.readPacket()
+	if err != nil {
+		c.t.Fatalf("%v", err)
+	}
+	return cmd, data
+}
+
+func (c *testClient) handshakeErr() error {
 	var data [12]byte
 	binary.BigEndian.PutUint32(data[0:4], version)
 	binary.BigEndian.PutUint32(data[4:8], actionAddHeaders|actionChangeHeaders)
 	binary.BigEndian.PutUint32(data[8:12], 0)
-	c.send(cmdOptneg, data[:])
-	cmd, resp := c.read()
+	if err := c.sendPacket(cmdOptneg, data[:]); err != nil {
+		return err
+	}
+	cmd, resp, err := c.readPacket()
+	if err != nil {
+		return err
+	}
 	if cmd != respOptneg || len(resp) != 12 {
-		c.t.Fatalf("optneg response = %q len %d", cmd, len(resp))
+		return fmt.Errorf("optneg response = %q len %d", cmd, len(resp))
 	}
 	if got := binary.BigEndian.Uint32(resp[0:4]); got != version {
-		c.t.Fatalf("negotiated version = %d, want %d", got, version)
+		return fmt.Errorf("negotiated version = %d, want %d", got, version)
 	}
 	actions := binary.BigEndian.Uint32(resp[4:8])
 	if actions&(actionAddHeaders|actionChangeHeaders) != actionAddHeaders|actionChangeHeaders {
-		c.t.Fatalf("negotiated actions = %#x, want add and change headers", actions)
+		return fmt.Errorf("negotiated actions = %#x, want add and change headers", actions)
+	}
+	return nil
+}
+
+func (c *testClient) handshake() {
+	c.t.Helper()
+	if err := c.handshakeErr(); err != nil {
+		c.t.Fatal(err)
 	}
 }
 
