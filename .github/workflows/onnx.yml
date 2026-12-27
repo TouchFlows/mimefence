@@ -1,4 +1,4 @@
-name: ONNX tests
+name: CI
 
 on:
   push:
@@ -6,6 +6,23 @@ on:
   pull_request:
 
 jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./... -count=1
+
   onnx:
     runs-on: ubuntu-latest
     timeout-minutes: 15
