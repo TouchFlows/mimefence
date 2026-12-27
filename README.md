@@ -173,6 +173,20 @@ OpenDKIM and OpenDMARC, for example:
 -o smtpd_milters=inet:localhost:8891,local:opendmarc/opendmarc.sock,local:mimefence/mimefence.sock
 ```
 
+Set the Milter protocol and fail-open action, and make sure Postfix sends the
+`{daemon_port}` macro (it is not in the default connect macros on every
+Postfix version):
+
+```
+milter_protocol = 6
+milter_default_action = accept
+milter_connect_macros = j {daemon_name} {daemon_addr} v {daemon_port} _
+```
+
+MIMEFence uses `{daemon_port}` to detect the external port-25 service; without
+it, no `X-MIMEFence-*` headers are added. `packaging/postfix/mimefence.cf`
+holds these settings.
+
 Do not change the global `smtpd_milters`. This repository does not apply the
 Postfix change. Signed-mail verification through DKIM, Amavis reinjection and
 Dovecot delivery must be checked on the host before enabling it.

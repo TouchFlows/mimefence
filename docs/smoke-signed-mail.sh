@@ -60,7 +60,7 @@ SMTP_HOST="${SMTP_HOST:-127.0.0.1}"
 SMTP_PORT="${SMTP_PORT:-25}"
 SENDER="${SENDER:-}"
 RUN_ID="${RUN_ID:-$(date +%s)-$$}"
-SUBJECT="${SUBJECT} [run ${RUN_ID}]"
+TEST_SUBJECT="${SUBJECT} [run ${RUN_ID}]"
 SIGNED=0
 
 fail() {
@@ -278,17 +278,17 @@ if [ -n "$MESSAGE_FILE" ]; then
 elif [ -n "$MAILBOX_DIR" ]; then
     [ -d "$MAILBOX_DIR" ] || fail "MAILBOX_DIR not found: $MAILBOX_DIR"
     if [ "$SEND_MAIL" = "1" ]; then
-        note "Sending signed test mail (subject: $SUBJECT)"
-        if ! send_signed_message "$SUBJECT"; then
+        note "Sending signed test mail (subject: $TEST_SUBJECT)"
+        if ! send_signed_message "$TEST_SUBJECT"; then
             fail "failed to send signed test mail"
         fi
-        note "Waiting up to ${TIMEOUT}s for a delivered message with subject: $SUBJECT"
-        if ! message=$(wait_for_message "$MAILBOX_DIR" "$SUBJECT" "$TIMEOUT"); then
+        note "Waiting up to ${TIMEOUT}s for a delivered message with subject: $TEST_SUBJECT"
+        if ! message=$(wait_for_message "$MAILBOX_DIR" "$TEST_SUBJECT" "$TIMEOUT"); then
             fail "no delivered message found in $MAILBOX_DIR"
         fi
     else
-        note "Waiting up to ${TIMEOUT}s for a delivered message with subject: $SUBJECT"
-        if ! message=$(wait_for_message "$MAILBOX_DIR" "$SUBJECT" "$TIMEOUT"); then
+        note "Waiting up to ${TIMEOUT}s for a delivered message with subject: $TEST_SUBJECT"
+        if ! message=$(wait_for_message "$MAILBOX_DIR" "$TEST_SUBJECT" "$TIMEOUT"); then
             fail "no delivered message found in $MAILBOX_DIR"
         fi
     fi
