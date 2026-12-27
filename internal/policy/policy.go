@@ -38,6 +38,7 @@ const (
 	HeaderStatusName   = "X-MIMEFence-Status"
 	HeaderFindingsName = "X-MIMEFence-Findings"
 	HeaderRulesName    = "X-MIMEFence-Rules"
+	HeaderReasonName   = "X-MIMEFence-Reason"
 
 	// SchemaVersion is the version of the X-MIMEFence-* header contract.
 	SchemaVersion = "1"
@@ -199,6 +200,18 @@ func HeadersForMode(mode string, v verdict.Verdict) []Header {
 	}
 	if rules := ruleList(v.Findings); rules != "" {
 		headers = append(headers, Header{Name: HeaderRulesName, Value: rules})
+	}
+	// Blocked or quarantined mail gets an explicit reason header so admins can
+	// see which rules triggered the action. Shadow mode only adds the
+	// informational rules header above.
+	if mode == ModeEnforce || mode == ModeQuarantine {
+		if v.Status == verdict.StatusSuspicious {
+			reason := ruleList(v.Findings)
+			if reason == "" {
+				reason = string(v.Status)
+			}
+			headers = append(headers, Header{Name: HeaderReasonName, Value: reason})
+		}
 	}
 	return headers
 }

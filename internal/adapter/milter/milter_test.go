@@ -415,6 +415,41 @@ func TestShadowSuspiciousFixture(t *testing.T) {
 	}
 }
 
+func TestEnforceSuspiciousAddsReasonHeader(t *testing.T) {
+	sock := startTestServer(t, Config{Mode: policy.ModeEnforce, Scan: realScan})
+	headers, body := loadFixture(t, "testdata/attacks/hidden-instruction.eml")
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", headers, body, 2)
+
+	last := responses[len(responses)-1]
+	if last.cmd != respReject {
+		t.Fatalf("expected reject, got %q (responses=%+v)", last.cmd, responses)
+	}
+	adds := addedMap(responses)
+	if adds[policy.HeaderStatusName] != string(verdict.StatusSuspicious) {
+		t.Fatalf("status = %q, want suspicious (adds: %+v)", adds[policy.HeaderStatusName], adds)
+	}
+	if !strings.Contains(adds[policy.HeaderReasonName], "PI-001") {
+		t.Fatalf("reason = %q, want PI-001", adds[policy.HeaderReasonName])
+	}
+}
+
+func TestQuarantineSuspiciousAddsReasonHeader(t *testing.T) {
+	sock := startTestServer(t, Config{Mode: policy.ModeQuarantine, Scan: realScan})
+	headers, body := loadFixture(t, "testdata/attacks/hidden-instruction.eml")
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", headers, body, 2)
+
+	last := responses[len(responses)-1]
+	if last.cmd != respTempfail {
+		t.Fatalf("expected tempfail, got %q (responses=%+v)", last.cmd, responses)
+	}
+	adds := addedMap(responses)
+	if !strings.Contains(adds[policy.HeaderReasonName], "PI-001") {
+		t.Fatalf("reason = %q, want PI-001", adds[policy.HeaderReasonName])
+	}
+}
+
 func TestSenderSuppliedHeadersReplaced(t *testing.T) {
 	headers, body := loadFixture(t, "testdata/attacks/hidden-instruction.eml")
 	headers = append(headers,
