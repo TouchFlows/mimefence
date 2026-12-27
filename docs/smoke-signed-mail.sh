@@ -372,9 +372,10 @@ fi
 [ -n "$MAILBOX_DIR" ] || fail "set MESSAGE_FILE or MAILBOX_DIR"
 [ -d "$MAILBOX_DIR" ] || fail "MAILBOX_DIR not found: $MAILBOX_DIR"
 
+SEND_ENABLED=1
 if [ "$SEND_MAIL" != "1" ]; then
-    note "SEND_MAIL=0: skipping send"
-    exit 0
+    SEND_ENABLED=0
+    note "SEND_MAIL=0: skipping send; inspecting existing delivered message"
 fi
 
 CLEAN_BODY="This is an automated MIMEFence smoke-test message.
@@ -457,9 +458,11 @@ fi
 # --- Shadow mode: send clean + suspicious, both delivered ------------------
 
 if [ "$MODE" = "shadow" ]; then
-    note "Sending clean signed test mail (subject: $CLEAN_SUBJECT)"
-    if ! send_signed_message "$CLEAN_SUBJECT" "$CLEAN_BODY"; then
-        fail "failed to send clean signed test mail"
+    if [ "$SEND_ENABLED" = "1" ]; then
+        note "Sending clean signed test mail (subject: $CLEAN_SUBJECT)"
+        if ! send_signed_message "$CLEAN_SUBJECT" "$CLEAN_BODY"; then
+            fail "failed to send clean signed test mail"
+        fi
     fi
     note "Waiting up to ${TIMEOUT}s for a delivered message: $CLEAN_SUBJECT"
     if ! clean_msg=$(wait_for_message "$MAILBOX_DIR" "$CLEAN_SUBJECT" "$TIMEOUT"); then
@@ -468,31 +471,35 @@ if [ "$MODE" = "shadow" ]; then
     note "Inspecting delivered clean message: $clean_msg"
     verify_delivered "$clean_msg" "shadow"
     # Suspicious mail is still delivered in shadow mode.
-    note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT)"
-    if ! send_signed_message "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"; then
-        fail "failed to send suspicious signed test mail"
-    fi
-    note "Waiting up to ${TIMEOUT}s for a delivered message: $SUSPICIOUS_SUBJECT"
-    if ! susp_msg=$(wait_for_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT" "$TIMEOUT"); then
-        fail "no delivered suspicious message found in $MAILBOX_DIR"
-    fi
-    note "Inspecting delivered suspicious message: $susp_msg"
-    verify_delivered "$susp_msg" "shadow"
-    # In shadow mode the suspicious message should report suspicious status.
-    susp_status=$(header_value "$susp_msg" 'X-MIMEFence-Status')
-    if [ "$susp_status" != "suspicious" ]; then
-        note "WARNING: suspicious message status = $susp_status (expected suspicious)"
-    else
-        note "Suspicious message correctly reported status=suspicious"
+    if [ "$SEND_ENABLED" = "1" ]; then
+        note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT)"
+        if ! send_signed_message "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"; then
+            fail "failed to send suspicious signed test mail"
+        fi
+        note "Waiting up to ${TIMEOUT}s for a delivered message: $SUSPICIOUS_SUBJECT"
+        if ! susp_msg=$(wait_for_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT" "$TIMEOUT"); then
+            fail "no delivered suspicious message found in $MAILBOX_DIR"
+        fi
+        note "Inspecting delivered suspicious message: $susp_msg"
+        verify_delivered "$susp_msg" "shadow"
+        # In shadow mode the suspicious message should report suspicious status.
+        susp_status=$(header_value "$susp_msg" 'X-MIMEFence-Status')
+        if [ "$susp_status" != "suspicious" ]; then
+            note "WARNING: suspicious message status = $susp_status (expected suspicious)"
+        else
+            note "Suspicious message correctly reported status=suspicious"
+        fi
     fi
 fi
 
 # --- Enforce mode: clean delivered, suspicious rejected -------------------
 
 if [ "$MODE" = "enforce" ]; then
-    note "Sending clean signed test mail (subject: $CLEAN_SUBJECT)"
-    if ! send_signed_message "$CLEAN_SUBJECT" "$CLEAN_BODY"; then
-        fail "failed to send clean signed test mail"
+    if [ "$SEND_ENABLED" = "1" ]; then
+        note "Sending clean signed test mail (subject: $CLEAN_SUBJECT)"
+        if ! send_signed_message "$CLEAN_SUBJECT" "$CLEAN_BODY"; then
+            fail "failed to send clean signed test mail"
+        fi
     fi
     note "Waiting up to ${TIMEOUT}s for a delivered message: $CLEAN_SUBJECT"
     if ! clean_msg=$(wait_for_message "$MAILBOX_DIR" "$CLEAN_SUBJECT" "$TIMEOUT"); then
@@ -503,23 +510,23 @@ if [ "$MODE" = "enforce" ]; then
     clean_status=$(header_value "$clean_msg" 'X-MIMEFence-Status')
     [ "$clean_status" = "clean" ] || fail "clean message status = $clean_status, want clean"
 
-    note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect rejection"
-    set +e
-    send_signed_message "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"
-    send_rc=$?
-    set -e
-    if [ "$send_rc" -eq 0 ]; then
-        # Send succeeded; check whether it was delivered anyway.
-        if susp_msg=$(wait_for_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT" 10); then
-            fail "suspicious message was delivered in enforce mode: $susp_msg"
+    if [ "$SEND_ENABLED" = "1" ]; then
+        note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect rejection"
+        set +e
+        send_signed_message "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"
+        send_rc=$?
+        set -e
+        if [ "$send_rc" -eq 0 ]; then
+            if susp_msg=$(wait_for_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT" 10); then
+                fail "suspicious message was delivered in enforce mode: $susp_msg"
+            fi
+            note "WARNING: send succeeded but message not delivered; treating as rejected"
+        else
+            note "Suspicious message rejected as expected (send rc=$send_rc)"
         fi
-        note "WARNING: send succeeded but message not delivered; treating as rejected"
-    else
-        note "Suspicious message rejected as expected (send rc=$send_rc)"
-    fi
-    # Ensure it was not delivered.
-    if susp_msg=$(find_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT"); then
-        fail "suspicious message present in mailbox in enforce mode: $susp_msg"
+        if susp_msg=$(find_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT"); then
+            fail "suspicious message present in mailbox in enforce mode: $susp_msg"
+        fi
     fi
     note "Enforce check passed: suspicious message not delivered"
 fi
@@ -527,9 +534,11 @@ fi
 # --- Quarantine mode: clean delivered, suspicious tempfailed --------------
 
 if [ "$MODE" = "quarantine" ]; then
-    note "Sending clean signed test mail (subject: $CLEAN_SUBJECT)"
-    if ! send_signed_message "$CLEAN_SUBJECT" "$CLEAN_BODY"; then
-        fail "failed to send clean signed test mail"
+    if [ "$SEND_ENABLED" = "1" ]; then
+        note "Sending clean signed test mail (subject: $CLEAN_SUBJECT)"
+        if ! send_signed_message "$CLEAN_SUBJECT" "$CLEAN_BODY"; then
+            fail "failed to send clean signed test mail"
+        fi
     fi
     note "Waiting up to ${TIMEOUT}s for a delivered message: $CLEAN_SUBJECT"
     if ! clean_msg=$(wait_for_message "$MAILBOX_DIR" "$CLEAN_SUBJECT" "$TIMEOUT"); then
@@ -540,23 +549,23 @@ if [ "$MODE" = "quarantine" ]; then
     clean_status=$(header_value "$clean_msg" 'X-MIMEFence-Status')
     [ "$clean_status" = "clean" ] || fail "clean message status = $clean_status, want clean"
 
-    note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect tempfail"
-    set +e
-    send_signed_message "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"
-    send_rc=$?
-    set -e
-    if [ "$send_rc" -eq 0 ]; then
-        # If accepted, it should not be delivered immediately.
-        if susp_msg=$(wait_for_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT" 10); then
-            fail "suspicious message was delivered immediately in quarantine mode: $susp_msg"
+    if [ "$SEND_ENABLED" = "1" ]; then
+        note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect tempfail"
+        set +e
+        send_signed_message "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"
+        send_rc=$?
+        set -e
+        if [ "$send_rc" -eq 0 ]; then
+            if susp_msg=$(wait_for_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT" 10); then
+                fail "suspicious message was delivered immediately in quarantine mode: $susp_msg"
+            fi
+            note "Suspicious message accepted but not delivered within 10s (deferred)"
+        else
+            note "Suspicious message tempfailed as expected (send rc=$send_rc)"
         fi
-        note "Suspicious message accepted but not delivered within 10s (deferred)"
-    else
-        note "Suspicious message tempfailed as expected (send rc=$send_rc)"
-    fi
-    # Ensure it was not delivered.
-    if susp_msg=$(find_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT"); then
-        fail "suspicious message present in mailbox in quarantine mode: $susp_msg"
+        if susp_msg=$(find_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT"); then
+            fail "suspicious message present in mailbox in quarantine mode: $susp_msg"
+        fi
     fi
     note "Quarantine check passed: suspicious message not delivered"
 fi
