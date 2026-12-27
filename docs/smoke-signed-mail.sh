@@ -60,6 +60,7 @@ SMTP_HOST="${SMTP_HOST:-127.0.0.1}"
 SMTP_PORT="${SMTP_PORT:-25}"
 SENDER="${SENDER:-}"
 RUN_ID="${RUN_ID:-$(date +%s)-$$}"
+SUBJECT="${SUBJECT} [run ${RUN_ID}]"
 SIGNED=0
 
 fail() {
