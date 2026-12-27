@@ -22,8 +22,8 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	socketFlag := fs.String("socket", "", "Unix socket path (default from config)")
 	modeFlag := fs.String("mode", "", "milter mode: shadow (default from config)")
 	scanTimeoutFlag := fs.Duration("scan-timeout", 0, "whole-scan timeout per message (default from config)")
-	maxMessageFlag := fs.Int("max-message-bytes", 0, "maximum buffered message bytes (default from config)")
-	maxConnectionsFlag := fs.Int("max-connections", 0, "maximum concurrent Milter connections (default from config)")
+	maxMessageFlag := fs.Int("max-message-bytes", 0, "maximum buffered message bytes (0 uses the default from config)")
+	maxConnectionsFlag := fs.Int("max-connections", 0, "maximum concurrent Milter connections (0 uses the default from config)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -81,18 +81,22 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		return 2
 	}
 	if set["max-message-bytes"] {
-		if *maxMessageFlag <= 0 {
-			fmt.Fprintf(stderr, "mimefence: --max-message-bytes must be > 0, got %d\n", *maxMessageFlag)
+		if *maxMessageFlag < 0 {
+			fmt.Fprintf(stderr, "mimefence: --max-message-bytes must be >= 0, got %d\n", *maxMessageFlag)
 			return 2
 		}
-		cfg.Milter.MaxMessageBytes = *maxMessageFlag
+		if *maxMessageFlag > 0 {
+			cfg.Milter.MaxMessageBytes = *maxMessageFlag
+		}
 	}
 	if set["max-connections"] {
-		if *maxConnectionsFlag <= 0 {
-			fmt.Fprintf(stderr, "mimefence: --max-connections must be > 0, got %d\n", *maxConnectionsFlag)
+		if *maxConnectionsFlag < 0 {
+			fmt.Fprintf(stderr, "mimefence: --max-connections must be >= 0, got %d\n", *maxConnectionsFlag)
 			return 2
 		}
-		cfg.Milter.MaxConnections = *maxConnectionsFlag
+		if *maxConnectionsFlag > 0 {
+			cfg.Milter.MaxConnections = *maxConnectionsFlag
+		}
 	}
 	if cfg.Milter.MaxMessageBytes <= 0 {
 		fmt.Fprintf(stderr, "mimefence: config: milter max_message_bytes must be > 0, got %d\n", cfg.Milter.MaxMessageBytes)

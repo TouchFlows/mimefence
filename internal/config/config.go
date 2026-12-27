@@ -31,11 +31,6 @@ type MilterConfig struct {
 	MaxConnections  int    `json:"max_connections"`
 }
 
-const (
-	defaultMilterMaxMessageBytes = 64 << 20
-	defaultMilterMaxConnections  = 64
-)
-
 // ClassifierConfig configures the optional classifier backend, limits and
 // thresholds. Timeout and TotalTimeout are duration strings. Threads 0 uses
 // the model runtime default.
@@ -63,8 +58,8 @@ func Default() Config {
 			Socket:          "/var/spool/postfix/mimefence/mimefence.sock",
 			Mode:            policy.ModeShadow,
 			ScanTimeout:     "30s",
-			MaxMessageBytes: defaultMilterMaxMessageBytes,
-			MaxConnections:  defaultMilterMaxConnections,
+			MaxMessageBytes: policy.DefaultMilterMaxMessageBytes,
+			MaxConnections:  policy.DefaultMilterMaxConnections,
 		},
 	}
 }
@@ -147,13 +142,13 @@ func Parse(data []byte) (Config, error) {
 		return Config{}, fmt.Errorf("milter max_message_bytes must be > 0, got %d", cfg.Milter.MaxMessageBytes)
 	}
 	if cfg.Milter.MaxMessageBytes == 0 {
-		cfg.Milter.MaxMessageBytes = defaultMilterMaxMessageBytes
+		cfg.Milter.MaxMessageBytes = policy.DefaultMilterMaxMessageBytes
 	}
 	if cfg.Milter.MaxConnections < 0 {
 		return Config{}, fmt.Errorf("milter max_connections must be > 0, got %d", cfg.Milter.MaxConnections)
 	}
 	if cfg.Milter.MaxConnections == 0 {
-		cfg.Milter.MaxConnections = defaultMilterMaxConnections
+		cfg.Milter.MaxConnections = policy.DefaultMilterMaxConnections
 	}
 	return cfg, nil
 }

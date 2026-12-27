@@ -196,7 +196,7 @@ func TestLimitDefaultsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if srv.cfg.MaxMessageBytes != defaultMaxMessageBytes || srv.cfg.MaxConnections != defaultMaxConnections {
+	if srv.cfg.MaxMessageBytes != policy.DefaultMilterMaxMessageBytes || srv.cfg.MaxConnections != policy.DefaultMilterMaxConnections {
 		t.Fatalf("limit defaults = %+v", srv.cfg)
 	}
 }

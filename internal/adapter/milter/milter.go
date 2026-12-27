@@ -56,12 +56,10 @@ const (
 	actionAddHeaders    = 0x00000001
 	actionChangeHeaders = 0x00000010
 
-	defaultScanTimeout     = 30 * time.Second
-	defaultMaxMessageBytes = 64 << 20
-	defaultMaxConnections  = 64
-	maxPacketSize          = 1 << 20
-	maxReservedHeaders     = 64
-	maxReservedNames       = 16
+	defaultScanTimeout = 30 * time.Second
+	maxPacketSize      = 1 << 20
+	maxReservedHeaders = 64
+	maxReservedNames   = 16
 )
 
 // ScanFunc inspects one raw RFC 822 message. It returns a verdict; an error
@@ -110,13 +108,13 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("max message bytes must be > 0, got %d", cfg.MaxMessageBytes)
 	}
 	if cfg.MaxMessageBytes == 0 {
-		cfg.MaxMessageBytes = defaultMaxMessageBytes
+		cfg.MaxMessageBytes = policy.DefaultMilterMaxMessageBytes
 	}
 	if cfg.MaxConnections < 0 {
 		return nil, fmt.Errorf("max connections must be > 0, got %d", cfg.MaxConnections)
 	}
 	if cfg.MaxConnections == 0 {
-		cfg.MaxConnections = defaultMaxConnections
+		cfg.MaxConnections = policy.DefaultMilterMaxConnections
 	}
 	if cfg.Scan == nil {
 		cfg.Scan = func(context.Context, []byte) verdict.Verdict {
@@ -480,7 +478,7 @@ func (s *session) trackReserved(name string) {
 	}
 	key := strings.ToLower(strings.TrimSpace(name))
 	info, ok := s.reserved[key]
-	if !ok && len(s.reserved) >= maxReservedNames || s.reservedTracked >= maxReservedHeaders {
+	if (!ok && len(s.reserved) >= maxReservedNames) || s.reservedTracked >= maxReservedHeaders {
 		s.reservedOverflow = true
 		return
 	}

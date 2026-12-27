@@ -120,6 +120,8 @@ Behavior:
 - If `max_connections` connections are active, a new connection is closed at
   once. With Postfix `milter_default_action = accept`, delivery continues
   without MIMEFence headers. An existing connection keeps working.
+- A value of `0` for `max_message_bytes` or `max_connections` means use the
+  default. Negative values are rejected.
 - It never adds, removes or changes `ARC-*` headers, signed headers such as
   `DKIM-Signature`, or body content.
 
