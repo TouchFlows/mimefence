@@ -706,8 +706,8 @@ func TestRunCreatesRestrictedSocketAndRemovesIt(t *testing.T) {
 }
 
 func TestNewRejectsInvalidConfig(t *testing.T) {
-	if _, err := New(Config{Mode: "enforce"}); err == nil {
-		t.Fatal("New accepted enforce mode")
+	if _, err := New(Config{Mode: "enforce"}); err != nil {
+		t.Fatal("New rejected enforce mode, but enforce is now supported")
 	}
 	if _, err := New(Config{ScanTimeout: -time.Second}); err == nil {
 		t.Fatal("New accepted negative scan timeout")

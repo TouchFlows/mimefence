@@ -14,6 +14,12 @@ const (
 	// only. It never changes delivery. It is the only Phase 3 mode.
 	ModeShadow = "shadow"
 
+	// ModeEnforce rejects suspicious messages while letting clean/unavailable continue.
+	ModeEnforce = "enforce"
+
+	// ModeQuarantine temporarily rejects suspicious mail (tempfail) so the MTA can retry delivery.
+	ModeQuarantine = "quarantine"
+
 	// DefaultMilterMaxMessageBytes is the default buffered-message limit.
 	DefaultMilterMaxMessageBytes = 64 << 20
 	// DefaultMilterMaxConnections is the default active-connection limit.
@@ -57,7 +63,7 @@ func ExternalInbound(b Boundary) bool {
 
 // ValidMode reports whether mode is supported.
 func ValidMode(mode string) bool {
-	return mode == ModeShadow
+	return mode == ModeShadow || mode == ModeEnforce || mode == ModeQuarantine
 }
 
 // IsMIMEFenceHeader reports whether name is in the reserved X-MIMEFence-*

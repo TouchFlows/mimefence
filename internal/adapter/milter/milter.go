@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -51,6 +52,8 @@ const (
 	respAddHeader    = 'h'
 	respChangeHeader = 'm'
 	respContinue     = 'c'
+	respReject       = 'r'
+	respTempfail     = 't'
 	respOptneg       = 'O'
 
 	actionAddHeaders    = 0x00000001
@@ -87,7 +90,28 @@ type Config struct {
 
 // Server is a Milter server.
 type Server struct {
-	cfg Config
+	cfg     Config
+	metrics metrics
+}
+
+// metrics holds atomic counters for server observations.
+type metrics struct {
+	scans       uint64
+	clean       uint64
+	suspicious  uint64
+	unavailable uint64
+	rejected    uint64
+	tempfailed  uint64
+}
+
+// Metrics is a snapshot of server counters.
+type Metrics struct {
+	Scans       uint64
+	Clean       uint64
+	Suspicious  uint64
+	Unavailable uint64
+	Rejected    uint64
+	Tempfailed  uint64
 }
 
 // New validates cfg and returns a server.
@@ -124,7 +148,19 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
-	return &Server{cfg: cfg}, nil
+	return &Server{cfg: cfg, metrics: metrics{}}, nil
+}
+
+// Metrics returns a snapshot of server counters.
+func (s *Server) Metrics() Metrics {
+	return Metrics{
+		Scans:       atomic.LoadUint64(&s.metrics.scans),
+		Clean:       atomic.LoadUint64(&s.metrics.clean),
+		Suspicious:  atomic.LoadUint64(&s.metrics.suspicious),
+		Unavailable: atomic.LoadUint64(&s.metrics.unavailable),
+		Rejected:    atomic.LoadUint64(&s.metrics.rejected),
+		Tempfailed:  atomic.LoadUint64(&s.metrics.tempfailed),
+	}
 }
 
 // Run listens on Config.Socket, serves until ctx is done, and removes the
@@ -538,9 +574,38 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	if external {
 		s.server.cfg.Logf("scan queue=%q status=%s findings=%d duration_ms=%d",
 			s.macros["i"], v.Status, len(v.Findings), elapsed.Milliseconds())
+		atomic.AddUint64(&s.server.metrics.scans, 1)
+		switch v.Status {
+		case verdict.StatusClean:
+			atomic.AddUint64(&s.server.metrics.clean, 1)
+		case verdict.StatusSuspicious:
+			atomic.AddUint64(&s.server.metrics.suspicious, 1)
+		case verdict.StatusUnavailable:
+			atomic.AddUint64(&s.server.metrics.unavailable, 1)
+		}
 	}
-	if err := s.writePacket(respContinue, nil); err != nil {
-		return err
+	// In enforce mode, suspicious mail is rejected; everything else continues.
+	if external && v.Status == verdict.StatusSuspicious {
+		switch s.server.cfg.Mode {
+		case policy.ModeEnforce:
+			atomic.AddUint64(&s.server.metrics.rejected, 1)
+			if err := s.writePacket(respReject, nil); err != nil {
+				return err
+			}
+		case policy.ModeQuarantine:
+			atomic.AddUint64(&s.server.metrics.tempfailed, 1)
+			if err := s.writePacket(respTempfail, nil); err != nil {
+				return err
+			}
+		default:
+			if err := s.writePacket(respContinue, nil); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err := s.writePacket(respContinue, nil); err != nil {
+			return err
+		}
 	}
 	if err := s.w.Flush(); err != nil {
 		return err

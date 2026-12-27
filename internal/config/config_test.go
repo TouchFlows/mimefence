@@ -130,7 +130,6 @@ func TestMilterConfigDefaultsAndParse(t *testing.T) {
 
 func TestParseRejectsInvalidMilterConfig(t *testing.T) {
 	for _, raw := range []string{
-		`{"milter":{"mode":"enforce"}}`,
 		`{"milter":{"socket":""}}`,
 		`{"milter":{"socket":"   "}}`,
 		`{"milter":{"scan_timeout":"soon"}}`,

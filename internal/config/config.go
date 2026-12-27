@@ -21,8 +21,8 @@ type Config struct {
 	Milter     MilterConfig     `json:"milter"`
 }
 
-// MilterConfig configures the Postfix Milter adapter. Mode is shadow only in
-// Phase 3. ScanTimeout is a duration string that bounds one whole scan.
+// MilterConfig configures the Postfix Milter adapter. Mode is shadow or enforce.
+// ScanTimeout is a duration string that bounds one whole scan.
 type MilterConfig struct {
 	Socket          string `json:"socket"`
 	Mode            string `json:"mode"`
@@ -126,7 +126,7 @@ func Parse(data []byte) (Config, error) {
 		cfg.Milter.Mode = policy.ModeShadow
 	}
 	if !policy.ValidMode(cfg.Milter.Mode) {
-		return Config{}, fmt.Errorf("milter mode must be %s, got %q", policy.ModeShadow, cfg.Milter.Mode)
+		return Config{}, fmt.Errorf("milter mode must be shadow, enforce or quarantine, got %q", cfg.Milter.Mode)
 	}
 	if strings.TrimSpace(cfg.Milter.Socket) == "" {
 		return Config{}, errors.New("milter socket must not be empty")

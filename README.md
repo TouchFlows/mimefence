@@ -70,9 +70,12 @@ severity, short evidence excerpt and location.
 ## Milter (Phase 3)
 
 `mimefence milter` serves a Postfix before-queue Milter on a Unix socket. It
-runs in shadow mode only: it adds informational `X-MIMEFence-*` headers to
-scanned mail and never changes delivery. It does not reject, discard or defer
-mail.
+runs in `shadow` (default), `enforce` or `quarantine` mode. Shadow mode adds
+informational `X-MIMEFence-*` headers to scanned mail and never changes
+delivery. Enforce mode does the same, but rejects suspicious mail (Milter
+reject, 550) while still letting clean and unavailable mail through.
+Quarantine mode tempfails suspicious mail (Milter tempfail, 450) so the MTA
+can retry delivery later. It never discards mail.
 
 ```
 mimefence milter [--config path] [--socket path] [--mode shadow]
@@ -85,11 +88,12 @@ mimefence milter [--config path] [--socket path] [--mode shadow]
 `--mode`, `--scan-timeout`, `--max-message-bytes` and `--max-connections`
 override the matching `milter` fields. Defaults are
 `/var/spool/postfix/mimefence/mimefence.sock`, `shadow`, `30s`,
-`67108864` bytes (64 MiB) and `64` connections. `--mode` accepts only
-`shadow`. The classifier flags match `mimefence scan`.
+`67108864` bytes (64 MiB) and `64` connections. `--mode` accepts `shadow`,
+`enforce` or `quarantine`. The classifier flags match `mimefence scan`.
 
 Behavior:
 
+- `mimefence milter` exits at startup when the configured ONNX classifier cannot load. It prints the clear error `mimefence: classifier: onnx backend cannot load: <cause>` and returns exit code 2. This makes a broken classifier config visible before Postfix depends on the service. The `mimefence scan` command keeps the unavailable fallback and does not exit.
 - Only external inbound mail is scanned. That means the trusted Postfix
   port-25 service (`{daemon_port}` is `25`) without SASL authentication
   (`{auth_authen}` is empty). The `From:` domain and message headers are never
@@ -146,6 +150,9 @@ Install notes:
   `/var/lib` or `/usr/local`, not under a home directory.
 - A host smoke-check script is included at `docs/smoke-signed-mail.sh` for the
   signed-mail path.
+- `docs/install-onnx-host.sh` installs ONNX Runtime 1.30.0 and the
+  Fortress-XS model files on the mail host. Run it as root after the binary is
+  installed. It fails if the classifier cannot load.
 
 Clean-host install, run as root on the mail host after Postfix is installed:
 

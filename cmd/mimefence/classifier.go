@@ -12,7 +12,8 @@ import (
 // newClassifier builds the configured classifier. A requested but unavailable
 // ONNX backend becomes an UnavailableScorer so deterministic findings remain
 // and an empty scan is reported as unavailable, never clean.
-func newClassifier(backend, model, tokenizer string, threads int, timeout, totalTimeout time.Duration) (classifier.Classifier, io.Closer, error) {
+func newClassifier(backend, model, tokenizer string, threads int, timeout, totalTimeout time.Duration, strict ...bool) (classifier.Classifier, io.Closer, error) {
+	requireClassifier := len(strict) > 0 && strict[0]
 	switch backend {
 	case "", "off":
 		return nil, nil, nil
@@ -20,6 +21,9 @@ func newClassifier(backend, model, tokenizer string, threads int, timeout, total
 		scorer, err := onnx.Open(onnx.Config{ModelPath: model, TokenizerPath: tokenizer, Threads: threads})
 		var closer io.Closer
 		if err != nil {
+			if requireClassifier {
+				return nil, nil, fmt.Errorf("classifier: onnx backend cannot load: %w", err)
+			}
 			scorer = classifier.UnavailableScorer{Backend: "onnx", Err: err}
 		} else if c, ok := scorer.(io.Closer); ok {
 			closer = c

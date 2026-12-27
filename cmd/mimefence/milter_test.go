@@ -24,13 +24,14 @@ func TestMilterCommandValidation(t *testing.T) {
 		wantErr string
 	}{
 		{"extra argument", []string{"milter", "extra"}, milterUsage},
-		{"invalid mode", []string{"milter", "--mode", "enforce"}, "milter mode"},
+		{"invalid mode", []string{"milter", "--mode", "bogus"}, "milter mode"},
 		{"empty socket", []string{"milter", "--socket", "  "}, "socket"},
 		{"zero scan timeout", []string{"milter", "--scan-timeout", "0s"}, "--scan-timeout"},
 		{"bad scan timeout", []string{"milter", "--scan-timeout", "soon"}, "scan-timeout"},
 		{"negative max message bytes", []string{"milter", "--max-message-bytes", "-1"}, "--max-message-bytes"},
 		{"negative max connections", []string{"milter", "--max-connections", "-1"}, "--max-connections"},
 		{"unknown backend", []string{"milter", "--classifier", "bogus"}, "unknown classifier backend"},
+		{"onnx unavailable at startup", []string{"milter", "--classifier", "onnx"}, "classifier: onnx backend cannot load"},
 		{"negative threads", []string{"milter", "--threads", "-1"}, "--threads"},
 	}
 	for _, tc := range tests {
