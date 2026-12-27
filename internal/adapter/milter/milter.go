@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/TouchFlows/mimefence/internal/policy"
+	"github.com/TouchFlows/mimefence/internal/telemetry"
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
@@ -74,8 +75,13 @@ type Config struct {
 	// Socket is the Unix socket path used by Run. Serve uses the listener it
 	// is given.
 	Socket string
-	// Mode must be "shadow". An empty mode defaults to "shadow".
+	// Mode is "shadow", "enforce" or "quarantine". An empty mode defaults to
+	// "shadow".
 	Mode string
+	// RecipientPolicies are ordered per-recipient rules. The first matching
+	// rule wins for a recipient; across recipients the most restrictive mode
+	// wins. An empty mode/skip means do not scan that recipient.
+	RecipientPolicies []policy.RecipientRule
 	// ScanTimeout bounds one whole scan. Zero uses 30s.
 	ScanTimeout time.Duration
 	// MaxMessageBytes bounds buffered message bytes. Zero uses 64 MiB.
@@ -86,6 +92,11 @@ type Config struct {
 	Scan ScanFunc
 	// Logf receives safe operational logs. Message content is never logged.
 	Logf func(format string, args ...any)
+	// AuditLog receives one structured audit record per handled message. Nil
+	// disables audit logging. Message content is never included. Custom
+	// callbacks must be safe for concurrent use: they are called from one
+	// goroutine per connection.
+	AuditLog func(telemetry.AuditEvent)
 }
 
 // Server is a Milter server.
@@ -120,7 +131,15 @@ func New(cfg Config) (*Server, error) {
 		cfg.Mode = policy.ModeShadow
 	}
 	if !policy.ValidMode(cfg.Mode) {
-		return nil, fmt.Errorf("unsupported milter mode %q (only shadow is supported)", cfg.Mode)
+		return nil, fmt.Errorf("unsupported milter mode %q", cfg.Mode)
+	}
+	for i, rp := range cfg.RecipientPolicies {
+		if strings.TrimSpace(rp.Pattern) == "" {
+			return nil, fmt.Errorf("recipient policy %d: pattern must not be empty", i)
+		}
+		if !policy.ValidRecipientMode(rp.Mode) {
+			return nil, fmt.Errorf("invalid recipient mode %q for pattern %q", rp.Mode, rp.Pattern)
+		}
 	}
 	if cfg.ScanTimeout < 0 {
 		return nil, fmt.Errorf("scan timeout must be > 0, got %s", cfg.ScanTimeout)
@@ -147,6 +166,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
+	}
+	if cfg.AuditLog == nil {
+		cfg.AuditLog = func(telemetry.AuditEvent) {}
 	}
 	return &Server{cfg: cfg, metrics: metrics{}}, nil
 }
@@ -312,6 +334,7 @@ type session struct {
 	negotiated bool
 	actions    uint32
 	macros     map[string]string
+	recipients []string
 
 	headers          []header
 	reserved         map[string]reservedHeader
@@ -354,6 +377,7 @@ func (s *session) run(ctx context.Context) error {
 				return err
 			}
 		case cmdRcpt:
+			s.handleRcpt(data)
 			if err := s.respondContinue(); err != nil {
 				return err
 			}
@@ -533,11 +557,19 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		AuthType:   s.macros["auth_type"],
 	}
 	external := policy.ExternalInbound(boundary)
+	mode := ""
+	if external {
+		mode = s.effectiveMode()
+	}
+	scan := external && mode != "" && mode != policy.ModeSkip
+	recipients := append([]string(nil), s.recipients...)
+	queueID := s.macros["i"]
+
 	var (
 		v       verdict.Verdict
 		elapsed time.Duration
 	)
-	if external {
+	if scan {
 		if s.tooLarge {
 			s.server.cfg.Logf("message exceeds %d byte limit; scan skipped", s.server.cfg.MaxMessageBytes)
 			v = verdict.Unavailable()
@@ -552,6 +584,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	// even for mail that is not scanned. If removal is not possible, do not add
 	// our own headers: leaving a spoofed header next to a valid result is worse.
 	canAdd := true
+	headersAdded := false
 	if s.actions&actionChangeHeaders != 0 {
 		if err := s.writeDeleteReservedHeaders(); err != nil {
 			return err
@@ -564,16 +597,17 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		canAdd = false
 		s.server.cfg.Logf("too many sender-supplied %s headers; result headers not added", policy.HeaderPrefix)
 	}
-	if external && canAdd && s.actions&actionAddHeaders != 0 {
-		for _, h := range policy.ShadowHeaders(v) {
+	if scan && canAdd && s.actions&actionAddHeaders != 0 {
+		for _, h := range policy.HeadersForMode(mode, v) {
 			if err := s.writeAddHeader(h.Name, h.Value); err != nil {
 				return err
 			}
 		}
+		headersAdded = true
 	}
-	if external {
-		s.server.cfg.Logf("scan queue=%q status=%s findings=%d duration_ms=%d",
-			s.macros["i"], v.Status, len(v.Findings), elapsed.Milliseconds())
+	if scan {
+		s.server.cfg.Logf("scan queue=%q status=%s findings=%d duration_ms=%d mode=%s",
+			s.macros["i"], v.Status, len(v.Findings), elapsed.Milliseconds(), mode)
 		atomic.AddUint64(&s.server.metrics.scans, 1)
 		switch v.Status {
 		case verdict.StatusClean:
@@ -584,16 +618,19 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			atomic.AddUint64(&s.server.metrics.unavailable, 1)
 		}
 	}
-	// In enforce mode, suspicious mail is rejected; everything else continues.
-	if external && v.Status == verdict.StatusSuspicious {
-		switch s.server.cfg.Mode {
+	// In enforce/quarantine mode, suspicious mail is rejected/tempfailed; everything else continues.
+	action := "continue"
+	if scan && v.Status == verdict.StatusSuspicious {
+		switch mode {
 		case policy.ModeEnforce:
 			atomic.AddUint64(&s.server.metrics.rejected, 1)
+			action = "reject"
 			if err := s.writePacket(respReject, nil); err != nil {
 				return err
 			}
 		case policy.ModeQuarantine:
 			atomic.AddUint64(&s.server.metrics.tempfailed, 1)
+			action = "tempfail"
 			if err := s.writePacket(respTempfail, nil); err != nil {
 				return err
 			}
@@ -607,9 +644,27 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			return err
 		}
 	}
+	event := telemetry.AuditEvent{
+		QueueID:      queueID,
+		External:     external,
+		Mode:         mode,
+		Recipients:   recipients,
+		Scanned:      scan,
+		Action:       action,
+		HeadersAdded: headersAdded,
+	}
+	if scan {
+		event.Status = string(v.Status)
+		event.Findings = len(v.Findings)
+		event.Rules = policy.RuleList(v.Findings)
+		event.DurationMs = elapsed.Milliseconds()
+	}
+	s.server.cfg.AuditLog(event)
+
 	if err := s.w.Flush(); err != nil {
 		return err
 	}
+
 	s.resetMessage()
 	s.clearMessageMacros()
 	return nil
@@ -662,6 +717,7 @@ func (s *session) resetMessage() {
 	s.body = bytes.Buffer{}
 	s.buffered = 0
 	s.tooLarge = false
+	s.recipients = nil
 }
 
 func (s *session) addBytes(n int) bool {
@@ -677,6 +733,31 @@ func (s *session) clearMessageMacros() {
 	delete(s.macros, "auth_authen")
 	delete(s.macros, "auth_type")
 	delete(s.macros, "i")
+}
+
+func (s *session) handleRcpt(data []byte) {
+	// RCPT data is one or more NUL-terminated strings: <addr>\0
+	parts := bytes.Split(data, []byte{0})
+	for _, p := range parts {
+		addr := strings.TrimSpace(string(p))
+		if addr == "" {
+			continue
+		}
+		// Strip optional "SMTPUTF8:" or other prefixes? Usually it's like <user@host>
+		addr = strings.TrimPrefix(addr, "<")
+		addr = strings.TrimSuffix(addr, ">")
+		if addr == "" {
+			continue
+		}
+		s.recipients = append(s.recipients, addr)
+	}
+}
+
+func (s *session) effectiveMode() string {
+	if len(s.server.cfg.RecipientPolicies) == 0 {
+		return s.server.cfg.Mode
+	}
+	return policy.ResolveRecipientMode(s.recipients, s.server.cfg.RecipientPolicies, s.server.cfg.Mode)
 }
 
 // scan runs Scan under a hard deadline. Panics and timeouts become

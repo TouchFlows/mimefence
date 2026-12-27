@@ -125,3 +125,50 @@ func TestShadowHeadersSanitizeValues(t *testing.T) {
 		}
 	}
 }
+
+func TestValidRecipientMode(t *testing.T) {
+	for _, m := range []string{"", ModeSkip, ModeShadow, ModeEnforce, ModeQuarantine} {
+		if !ValidRecipientMode(m) {
+			t.Fatalf("ValidRecipientMode(%q) = false, want true", m)
+		}
+	}
+	for _, m := range []string{"reject", "SHADOW", "bogus"} {
+		if ValidRecipientMode(m) {
+			t.Fatalf("ValidRecipientMode(%q) = true, want false", m)
+		}
+	}
+}
+
+func TestResolveRecipientMode(t *testing.T) {
+	rules := []RecipientRule{
+		{Pattern: "admin@example.com", Mode: ModeSkip},
+		{Pattern: "@example.com", Mode: ModeEnforce},
+		{Pattern: "*", Mode: ModeShadow},
+	}
+	tests := []struct {
+		name        string
+		recipients  []string
+		defaultMode string
+		want        string
+	}{
+		{"no recipients", nil, ModeShadow, ModeShadow},
+		{"no rules", []string{"a@b.com"}, ModeShadow, ModeShadow}, // defaultMode used when no rules
+		{"exact skip", []string{"admin@example.com"}, ModeShadow, ""},
+		{"domain enforce", []string{"user@example.com"}, ModeShadow, ModeEnforce},
+		{"wildcard shadow", []string{"user@other.com"}, ModeShadow, ModeShadow},
+		{"mixed most restrictive", []string{"admin@example.com", "user@example.com"}, ModeShadow, ModeEnforce},
+		{"all skip", []string{"admin@example.com"}, ModeShadow, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := rules
+			if tc.name == "no rules" {
+				r = nil
+			}
+			got := ResolveRecipientMode(tc.recipients, r, tc.defaultMode)
+			if got != tc.want {
+				t.Fatalf("ResolveRecipientMode(%v) = %q, want %q", tc.recipients, got, tc.want)
+			}
+		})
+	}
+}

@@ -116,14 +116,14 @@ func TestParseRejectsInvalidConfig(t *testing.T) {
 
 func TestMilterConfigDefaultsAndParse(t *testing.T) {
 	cfg := Default()
-	if cfg.Milter.Socket != "/var/spool/postfix/mimefence/mimefence.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "30s" || cfg.Milter.MaxMessageBytes != 64<<20 || cfg.Milter.MaxConnections != 64 {
+	if cfg.Milter.Socket != "/var/spool/postfix/mimefence/mimefence.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "30s" || cfg.Milter.MaxMessageBytes != 64<<20 || cfg.Milter.MaxConnections != 64 || cfg.Milter.AuditLog != "" {
 		t.Fatalf("milter defaults = %+v", cfg.Milter)
 	}
-	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s","max_message_bytes":1024,"max_connections":5}}`))
+	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s","max_message_bytes":1024,"max_connections":5,"audit_log":"/var/log/mimefence/audit.jsonl"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" || cfg.Milter.MaxMessageBytes != 1024 || cfg.Milter.MaxConnections != 5 {
+	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" || cfg.Milter.MaxMessageBytes != 1024 || cfg.Milter.MaxConnections != 5 || cfg.Milter.AuditLog != "/var/log/mimefence/audit.jsonl" {
 		t.Fatalf("milter config = %+v", cfg.Milter)
 	}
 }
@@ -138,10 +138,25 @@ func TestParseRejectsInvalidMilterConfig(t *testing.T) {
 		`{"milter":{"max_message_bytes":-1}}`,
 		`{"milter":{"max_connections":-1}}`,
 		`{"milter":{"unknown":1}}`,
+		`{"milter":{"recipient_policies":[{"match":"","mode":"shadow"}]}}`,
+		`{"milter":{"recipient_policies":[{"match":"*@example.com","mode":"bogus"}]}}`,
 	} {
 		if _, err := Parse([]byte(raw)); err == nil {
 			t.Fatalf("Parse(%s) accepted invalid milter config", raw)
 		}
+	}
+}
+
+func TestParseRecipientPolicies(t *testing.T) {
+	cfg, err := Parse([]byte(`{"milter":{"recipient_policies":[{"match":"*@example.com","mode":"enforce"},{"match":"admin@example.com","mode":"skip"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Milter.RecipientPolicies) != 2 {
+		t.Fatalf("recipient_policies = %+v", cfg.Milter.RecipientPolicies)
+	}
+	if cfg.Milter.RecipientPolicies[0].Match != "*@example.com" || cfg.Milter.RecipientPolicies[0].Mode != "enforce" {
+		t.Fatalf("first policy = %+v", cfg.Milter.RecipientPolicies[0])
 	}
 }
 

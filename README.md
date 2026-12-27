@@ -85,11 +85,19 @@ mimefence milter [--config path] [--socket path] [--mode shadow]
 ```
 
 `--config` loads both the `classifier` and `milter` sections. `--socket`,
-`--mode`, `--scan-timeout`, `--max-message-bytes` and `--max-connections`
-override the matching `milter` fields. Defaults are
+`--mode`, `--scan-timeout`, `--max-message-bytes`, `--max-connections` and
+`--audit-log` override the matching `milter` fields. Defaults are
 `/var/spool/postfix/mimefence/mimefence.sock`, `shadow`, `30s`,
 `67108864` bytes (64 MiB) and `64` connections. `--mode` accepts `shadow`,
 `enforce` or `quarantine`. The classifier flags match `mimefence scan`.
+`--audit-log` (or `milter.audit_log`) writes one JSON line per handled
+message with queue ID, recipients, mode, status, findings, action and
+duration. It never logs message content. An empty value disables it.
+- Per-recipient policy: `milter.recipient_policies` is an ordered JSON array of
+  `{ "match": "...", "mode": "..." }` rules. `match` can be an exact address,
+  `@domain`, `*@domain`, or `*`. The first match wins for a recipient; across
+  recipients the most restrictive mode wins. Mode `skip` means do not scan that
+  recipient. If all recipients resolve to `skip`, the message is not scanned.
 
 Behavior:
 

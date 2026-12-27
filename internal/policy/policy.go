@@ -20,6 +20,9 @@ const (
 	// ModeQuarantine temporarily rejects suspicious mail (tempfail) so the MTA can retry delivery.
 	ModeQuarantine = "quarantine"
 
+	// ModeSkip means do not scan the message for this recipient.
+	ModeSkip = "skip"
+
 	// DefaultMilterMaxMessageBytes is the default buffered-message limit.
 	DefaultMilterMaxMessageBytes = 64 << 20
 	// DefaultMilterMaxConnections is the default active-connection limit.
@@ -61,9 +64,112 @@ func ExternalInbound(b Boundary) bool {
 		strings.TrimSpace(b.AuthType) == ""
 }
 
-// ValidMode reports whether mode is supported.
+// ValidMode reports whether mode is supported as a global server mode.
 func ValidMode(mode string) bool {
 	return mode == ModeShadow || mode == ModeEnforce || mode == ModeQuarantine
+}
+
+// ValidRecipientMode reports whether mode is supported as a per-recipient mode.
+// An empty mode means "use the global default".
+func ValidRecipientMode(mode string) bool {
+	return mode == "" || mode == ModeSkip || mode == ModeShadow || mode == ModeEnforce || mode == ModeQuarantine
+}
+
+// ModeRank returns the restrictiveness rank of a mode. Higher is stricter.
+// Unknown modes rank as 0 (no scan).
+func ModeRank(mode string) int {
+	switch mode {
+	case ModeShadow:
+		return 1
+	case ModeEnforce:
+		return 2
+	case ModeQuarantine:
+		return 3
+	default:
+		return 0
+	}
+}
+
+// RecipientRule maps a recipient pattern to a mode.
+// Pattern may be an exact address (user@example.com), a domain (@example.com
+// or *@example.com), or "*" for any recipient. Matching is case-insensitive.
+type RecipientRule struct {
+	Pattern string
+	Mode    string
+}
+
+// ResolveRecipientMode determines the effective scan mode for a message given
+// its recipients and ordered per-recipient rules. The first matching rule wins
+// for a single recipient; across recipients the most restrictive mode wins.
+// An empty rule list returns defaultMode. If all recipients resolve to skip,
+// it returns "" (do not scan).
+func ResolveRecipientMode(recipients []string, rules []RecipientRule, defaultMode string) string {
+	if len(rules) == 0 {
+		return defaultMode
+	}
+	if len(recipients) == 0 {
+		return defaultMode
+	}
+	best := ""
+	bestRank := 0
+	hasScan := false
+	for _, rcpt := range recipients {
+		mode := matchRecipient(rcpt, rules, defaultMode)
+		if mode == ModeSkip {
+			continue
+		}
+		hasScan = true
+		if r := ModeRank(mode); r > bestRank {
+			bestRank = r
+			best = mode
+		}
+	}
+	if !hasScan {
+		return ""
+	}
+	if best == "" {
+		return defaultMode
+	}
+	return best
+}
+
+// matchRecipient returns the mode for a single recipient from ordered rules.
+func matchRecipient(rcpt string, rules []RecipientRule, defaultMode string) string {
+	r := normalizeRecipient(rcpt)
+	for _, rule := range rules {
+		if matchPattern(rule.Pattern, r) {
+			return rule.Mode
+		}
+	}
+	return defaultMode
+}
+
+func normalizeRecipient(rcpt string) string {
+	r := strings.ToLower(strings.TrimSpace(rcpt))
+	r = strings.TrimPrefix(r, "<")
+	r = strings.TrimSuffix(r, ">")
+	return r
+}
+
+func matchPattern(pattern, rcpt string) bool {
+	p := strings.ToLower(strings.TrimSpace(pattern))
+	if p == "" {
+		return false
+	}
+	if p == "*" {
+		return true
+	}
+	if p == rcpt {
+		return true
+	}
+	// @domain or *@domain
+	if strings.HasPrefix(p, "@") {
+		return strings.HasSuffix(rcpt, p)
+	}
+	if strings.HasPrefix(p, "*@") {
+		return strings.HasSuffix(rcpt, p[1:])
+	}
+	return false
 }
 
 // IsMIMEFenceHeader reports whether name is in the reserved X-MIMEFence-*
@@ -78,12 +184,16 @@ type Header struct {
 	Value string
 }
 
-// ShadowHeaders returns the informational headers for a shadow scan. Values
-// are sanitized and bounded so they cannot inject headers or leak content.
-func ShadowHeaders(v verdict.Verdict) []Header {
+// HeadersForMode returns the informational headers for a scan performed in
+// the given mode. Values are sanitized and bounded so they cannot inject
+// headers or leak content.
+func HeadersForMode(mode string, v verdict.Verdict) []Header {
+	if mode == "" {
+		mode = ModeShadow
+	}
 	headers := []Header{
 		{Name: HeaderVersionName, Value: SchemaVersion},
-		{Name: HeaderModeName, Value: ModeShadow},
+		{Name: HeaderModeName, Value: mode},
 		{Name: HeaderStatusName, Value: statusValue(v.Status)},
 		{Name: HeaderFindingsName, Value: strconv.Itoa(len(v.Findings))},
 	}
@@ -93,6 +203,12 @@ func ShadowHeaders(v verdict.Verdict) []Header {
 	return headers
 }
 
+// ShadowHeaders returns the informational headers for a shadow scan. Values
+// are sanitized and bounded so they cannot inject headers or leak content.
+func ShadowHeaders(v verdict.Verdict) []Header {
+	return HeadersForMode(ModeShadow, v)
+}
+
 func statusValue(status verdict.Status) string {
 	switch status {
 	case verdict.StatusClean, verdict.StatusSuspicious, verdict.StatusUnavailable:
@@ -100,6 +216,12 @@ func statusValue(status verdict.Status) string {
 	default:
 		return string(verdict.StatusUnavailable)
 	}
+}
+
+// RuleList returns the sanitized, deduplicated, comma-separated rule IDs for
+// the given findings. It is safe to include in audit records and headers.
+func RuleList(findings []verdict.Finding) string {
+	return ruleList(findings)
 }
 
 func ruleList(findings []verdict.Finding) string {
