@@ -46,7 +46,7 @@ func TestValidMode(t *testing.T) {
 	if !ValidMode(ModeShadow) {
 		t.Fatal("shadow mode must be valid")
 	}
-	for _, mode := range []string{"", "enforce", "reject", "SHADOW"} {
+	for _, mode := range []string{"", "reject", "SHADOW"} {
 		if ValidMode(mode) {
 			t.Fatalf("ValidMode(%q) = true, want false", mode)
 		}

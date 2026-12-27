@@ -24,7 +24,7 @@ func TestMilterCommandValidation(t *testing.T) {
 		wantErr string
 	}{
 		{"extra argument", []string{"milter", "extra"}, milterUsage},
-		{"invalid mode", []string{"milter", "--mode", "enforce"}, "milter mode"},
+		{"invalid mode", []string{"milter", "--mode", "bogus"}, "milter mode"},
 		{"empty socket", []string{"milter", "--socket", "  "}, "socket"},
 		{"zero scan timeout", []string{"milter", "--scan-timeout", "0s"}, "--scan-timeout"},
 		{"bad scan timeout", []string{"milter", "--scan-timeout", "soon"}, "scan-timeout"},

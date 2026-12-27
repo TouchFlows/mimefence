@@ -14,7 +14,10 @@ const (
 	// only. It never changes delivery. It is the only Phase 3 mode.
 	ModeShadow = "shadow"
 
-	// DefaultMilterMaxMessageBytes is the default buffered-message limit.
+    // ModeEnforce rejects suspicious messages while letting clean/unavailable continue.
+	ModeEnforce = "enforce"
+
+    // DefaultMilterMaxMessageBytes is the default buffered-message limit.
 	DefaultMilterMaxMessageBytes = 64 << 20
 	// DefaultMilterMaxConnections is the default active-connection limit.
 	DefaultMilterMaxConnections = 64
@@ -57,7 +60,7 @@ func ExternalInbound(b Boundary) bool {
 
 // ValidMode reports whether mode is supported.
 func ValidMode(mode string) bool {
-	return mode == ModeShadow
+	return mode == ModeShadow || mode == ModeEnforce
 }
 
 // IsMIMEFenceHeader reports whether name is in the reserved X-MIMEFence-*

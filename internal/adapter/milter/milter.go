@@ -51,6 +51,7 @@ const (
 	respAddHeader    = 'h'
 	respChangeHeader = 'm'
 	respContinue     = 'c'
+	respReject       = 'r'
 	respOptneg       = 'O'
 
 	actionAddHeaders    = 0x00000001
@@ -539,8 +540,15 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		s.server.cfg.Logf("scan queue=%q status=%s findings=%d duration_ms=%d",
 			s.macros["i"], v.Status, len(v.Findings), elapsed.Milliseconds())
 	}
-	if err := s.writePacket(respContinue, nil); err != nil {
-		return err
+	// In enforce mode, suspicious mail is rejected; everything else continues.
+	if s.server.cfg.Mode == policy.ModeEnforce && external && v.Status == verdict.StatusSuspicious {
+		if err := s.writePacket(respReject, nil); err != nil {
+			return err
+		}
+	} else {
+		if err := s.writePacket(respContinue, nil); err != nil {
+			return err
+		}
 	}
 	if err := s.w.Flush(); err != nil {
 		return err
