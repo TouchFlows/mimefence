@@ -47,6 +47,10 @@ BASELINE_EML="${BASELINE_EML:-}"
 TIMEOUT="${TIMEOUT:-120}"
 FAIL_OPEN="${FAIL_OPEN:-0}"
 SEND_MAIL="${SEND_MAIL:-1}"
+if [ "$FAIL_OPEN" = "1" ] && [ "$SEND_MAIL" != "1" ]; then
+    echo "FAIL: FAIL_OPEN=1 requires SEND_MAIL=1" >&2
+    exit 1
+fi
 SOCKET="${SOCKET:-/var/spool/postfix/mimefence/mimefence.sock}"
 SERVICE="${SERVICE:-mimefence-milter.service}"
 DKIM_KEY="${DKIM_KEY:-}"
@@ -290,6 +294,11 @@ note "Inspecting delivered message: $message"
 # Fail-open mode: reduced checks (no Milter headers), then exit.
 if [ "$FAIL_OPEN" = "1" ]; then
     note "Running fail-open reduced checks (Milter stopped)"
+    if [ "$(header_count "$message" 'X-MIMEFence-Version')" -gt 0 ]; then
+        note "WARNING: Milter headers present although Milter was stopped"
+    else
+        note "Milter headers absent, as expected with Milter stopped"
+    fi
     if [ "$(header_count "$message" 'DKIM-Signature')" -ge 1 ]; then
         note "DKIM-Signature present: yes"
     elif [ "$SIGNED" = "1" ]; then
@@ -331,6 +340,16 @@ if [ "$FAIL_OPEN" = "1" ]; then
             after=$(header_count "$message" "$prefix")
             [ "$before" -eq "$after" ] || fail "$prefix count changed: $before -> $after"
         done
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl start "$SERVICE"
+        trap - EXIT
+        if systemctl is-active --quiet "$SERVICE"; then
+            note "Milter restarted successfully after fail-open check"
+        else
+            echo "FAIL: Milter did not restart after fail-open check" >&2
+            exit 1
+        fi
     fi
     note "Fail-open check passed: delivery succeeded while Milter stopped"
     exit 0
