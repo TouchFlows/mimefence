@@ -119,14 +119,35 @@ Install notes:
   `/etc/mimefence/mimefence.json`. Use absolute model and tokenizer paths in
   that config. The service runs as user `mimefence` with group `postfix`, so
   the config and model files must be readable by that user or group.
-- Create the `mimefence` system user with primary group `postfix`, for example:
-  `useradd --system --no-create-home --shell /usr/sbin/nologin --gid postfix mimefence`.
-- `packaging/systemd/mimefence-milter.tmpfiles.conf` creates
+- `packaging/systemd/mimefence.conf` installs as `/etc/sysusers.d/mimefence.conf`
+  and creates the `mimefence` service user (`/usr/sbin/nologin`). Postfix must
+  already be installed so group `postfix` exists.
+- `packaging/systemd/mimefence-milter.tmpfiles.conf` installs as
+  `/etc/tmpfiles.d/mimefence-milter.conf` and creates
   `/var/spool/postfix/mimefence` as `mimefence:postfix` with mode `0750`. The
   Milter creates the socket there with mode `0660`, so only `mimefence` and
   group `postfix` can connect.
 - The unit uses `ProtectSystem=strict` and grants write access only to
   `/var/spool/postfix/mimefence`.
+
+Clean-host install, run as root on the mail host after Postfix is installed:
+
+```bash
+install -D -m 0644 packaging/systemd/mimefence.conf /etc/sysusers.d/mimefence.conf
+systemd-sysusers /etc/sysusers.d/mimefence.conf
+install -D -m 0644 packaging/systemd/mimefence-milter.tmpfiles.conf /etc/tmpfiles.d/mimefence-milter.conf
+install -D -m 0644 packaging/systemd/mimefence-milter.service /etc/systemd/system/mimefence-milter.service
+systemd-tmpfiles --create /etc/tmpfiles.d/mimefence-milter.conf
+install -D -m 0755 mimefence /usr/local/bin/mimefence
+install -D -m 0644 configs/mimefence.json /etc/mimefence/mimefence.json
+systemctl daemon-reload
+# After the signed-mail checks below pass:
+systemctl enable --now mimefence-milter.service
+```
+
+Install the sysusers entry before the tmpfiles entry: tmpfiles needs the
+`mimefence` user and the `postfix` group. Included model files must be readable
+by user `mimefence` or group `postfix`.
 
 For Postfix, attach the Milter only to the port-25 `smtpd` service, after
 OpenDKIM and OpenDMARC, for example:
@@ -172,7 +193,7 @@ internal/config/         configuration loading
 internal/telemetry/      metrics and safe logging
 models/                  pinned model artefacts (separate licences)
 configs/                 example configuration
-packaging/systemd/       systemd unit and hardening
+packaging/systemd/       systemd unit, sysusers, tmpfiles and hardening
 testdata/                sanitized fixtures (benign, attacks, attachments)
 docs/                    design, plan, integration guides
 ```
