@@ -202,16 +202,18 @@ func HeadersForMode(mode string, v verdict.Verdict) []Header {
 		headers = append(headers, Header{Name: HeaderRulesName, Value: rules})
 	}
 	// Blocked or quarantined mail gets an explicit reason header so admins can
-	// see which rules triggered the action. Shadow mode only adds the
-	// informational rules header above.
-	if mode == ModeEnforce || mode == ModeQuarantine {
-		if v.Status == verdict.StatusSuspicious {
-			reason := ruleList(v.Findings)
-			if reason == "" {
-				reason = string(v.Status)
-			}
-			headers = append(headers, Header{Name: HeaderReasonName, Value: reason})
+	// see which rules triggered the action and what happened to the message.
+	// Shadow mode only adds the informational rules header above.
+	if (mode == ModeEnforce || mode == ModeQuarantine) && v.Status == verdict.StatusSuspicious {
+		action := "rejected"
+		if mode == ModeQuarantine {
+			action = "tempfailed"
 		}
+		reason := action
+		if rules := ruleList(v.Findings); rules != "" {
+			reason = action + ": " + rules
+		}
+		headers = append(headers, Header{Name: HeaderReasonName, Value: reason})
 	}
 	return headers
 }
