@@ -54,7 +54,7 @@ Decision this phase unlocks: which integration point (Milter on Amavis
 reinjection, Milter on port-25 ingress, Amavis policy-bank integration, or a
 separate after-queue filter).
 
-### Phase 1: core scanner and CLI
+### Phase 1: core scanner and CLI (done)
 
 MIME parsing, separate representations for visible text, hidden text, raw
 HTML evidence and normalised classifier input; HTML hidden-content and
@@ -65,7 +65,7 @@ corpus and benchmark harness. No Milter, no ONNX.
 Exit: `mimefence scan file.eml` returns a structured verdict and can run with
 no classifier.
 
-### Phase 2: classifier
+### Phase 2: classifier (done; Fortress-Base host comparison moved to Phase 4)
 
 Classifier interface behind an optional backend; evaluate Fortress-XS v1
 and Fortress-Base on the real host; ONNX Runtime via CGO only in this
@@ -73,7 +73,7 @@ optional build; chunking with overlap and offset mapping; bounded queue,
 concurrency and timeout; thresholds calibrated against benign and attack
 corpora. Raw model scores are not probabilities.
 
-### Phase 3: MTA integration
+### Phase 3: MTA integration (next)
 
 Implement the adapter chosen in Phase 0; external inbound traffic only,
 using trusted Postfix service boundaries and never the `From:` domain or a
