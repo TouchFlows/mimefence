@@ -46,8 +46,12 @@ The ONNX backend uses the Fortress token-id contract: int64 inputs
 `input_ids` and `attention_mask`, and output `logits` (output 0 is attack,
 output 1 is harmful). Both scores are checked against their own thresholds.
 Pass `--tokenizer` or configure `tokenizer` with a HuggingFace `tokenizer.json`;
-the built-in loader supports the Fortress/DeBERTa-v3 Unigram tokenizer. The
-optional real-model test runs when its paths are set:
+the built-in loader supports the Fortress/DeBERTa-v3 Unigram tokenizer.
+
+Classifier limits come from the config file (`threads`, `timeout`,
+`total_timeout`) or the CLI flags `--threads`, `--timeout` and
+`--total-timeout`. `timeout` limits each chunk; `total_timeout` limits the
+whole scan. The optional real-model test runs when its paths are set:
 
 ```bash
 MIMEFENCE_FORTRESS_MODEL=model.int8.onnx \
@@ -58,6 +62,14 @@ CGO_ENABLED=1 go test -tags onnx ./internal/classifier/onnx
 The scanner emits `schema_version`, `status` (`clean`, `suspicious` or
 `unavailable`) and explainable `findings`. A finding has a rule ID, category,
 severity, short evidence excerpt and location.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+
+- `core`: CGO-disabled build, vet and tests.
+- `onnx`: installs ONNX Runtime 1.30.0 and runs the ONNX-tagged tests with the
+  race detector, including the real Fortress-XS model test.
 
 ## Principles
 

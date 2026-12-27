@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./... -count=1
+
+  onnx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "1"
+      CGO_CFLAGS: -I/tmp/onnxruntime/include
+      CGO_LDFLAGS: -L/tmp/onnxruntime/lib -lonnxruntime
+      LD_LIBRARY_PATH: /tmp/onnxruntime/lib
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install ONNX Runtime 1.30.0
+        run: |
+          url=https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-x64-1.30.0.tgz
+          curl -fsSL -o /tmp/onnxruntime.tgz "$url"
+          echo "a5ed5a3cac51fbb2e90da632ae43d19212faaa20e76484e62bcb7c23ddb3b3fd  /tmp/onnxruntime.tgz" | sha256sum -c -
+          mkdir -p /tmp/onnxruntime
+          tar -xzf /tmp/onnxruntime.tgz --strip-components=1 -C /tmp/onnxruntime
+      - name: Download Fortress-XS model
+        run: |
+          rev=b16186942310c6c49b854fe5c8432a92e41a0373
+          base="https://huggingface.co/gantrly/fortress-xs/resolve/$rev"
+          mkdir -p /tmp/fortress-xs
+          curl -fsSL -o /tmp/fortress-xs/model.int8.onnx "$base/model.int8.onnx"
+          echo "fa87fecd9bce2bca8ad1e4363fe33f255dde7741a2bb99ed09b262a670413632  /tmp/fortress-xs/model.int8.onnx" | sha256sum -c -
+          curl -fsSL -o /tmp/fortress-xs/tokenizer.json "$base/tokenizer.json"
+          echo "6e071433b53f3d8900c5753325e27d698ececb778454ea7f413e46183e77f5b5  /tmp/fortress-xs/tokenizer.json" | sha256sum -c -
+      - name: Run ONNX tests
+        env:
+          MIMEFENCE_FORTRESS_MODEL: /tmp/fortress-xs/model.int8.onnx
+          MIMEFENCE_FORTRESS_TOKENIZER: /tmp/fortress-xs/tokenizer.json
+        run: go test -race -tags onnx ./... -count=1
