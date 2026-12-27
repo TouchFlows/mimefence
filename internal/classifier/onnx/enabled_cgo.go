@@ -33,6 +33,19 @@ static char* mf_take_status(const OrtApi* api, OrtStatus* status) {
   return out;
 }
 
+static char* mf_new_run_options(mf_session* s, OrtRunOptions** out) {
+  return mf_take_status(s->api, s->api->CreateRunOptions(out));
+}
+
+static void mf_terminate_run(mf_session* s, OrtRunOptions* options) {
+  OrtStatus* st = s->api->RunOptionsSetTerminate(options);
+  if (st) s->api->ReleaseStatus(st);
+}
+
+static void mf_release_run_options(mf_session* s, OrtRunOptions* options) {
+  if (options) s->api->ReleaseRunOptions(options);
+}
+
 static mf_session* mf_session_free(mf_session* s) {
   if (!s) return NULL;
   if (s->api) {
@@ -152,11 +165,12 @@ static char* mf_read_scores(mf_session* s, OrtValue* output, float out_scores[2]
   return NULL;
 }
 
-static char* mf_run(mf_session* s, const OrtValue* const* inputs, float out_scores[2]) {
+static char* mf_run(mf_session* s, const OrtValue* const* inputs, OrtRunOptions* run_options,
+                    float out_scores[2]) {
   const char* input_names[2] = {"input_ids", "attention_mask"};
   const char* output_name = "logits";
   OrtValue* output = NULL;
-  OrtStatus* st = s->api->Run(s->session, NULL, input_names, inputs, 2,
+  OrtStatus* st = s->api->Run(s->session, run_options, input_names, inputs, 2,
                               &output_name, 1, &output);
   char* err = mf_take_status(s->api, st);
   if (err) return err;
@@ -166,7 +180,7 @@ static char* mf_run(mf_session* s, const OrtValue* const* inputs, float out_scor
 }
 
 static char* mf_score_tokens(mf_session* s, const int64_t* ids, const int64_t* mask,
-                             size_t n, float out_scores[2]) {
+                             size_t n, OrtRunOptions* run_options, float out_scores[2]) {
   if (n == 0) return mf_strdup("no tokens");
   int64_t shape[2] = {1, (int64_t)n};
   size_t bytes = n * sizeof(int64_t);
@@ -181,7 +195,7 @@ static char* mf_score_tokens(mf_session* s, const int64_t* ids, const int64_t* m
   err = mf_take_status(s->api, st);
   if (!err) {
     const OrtValue* inputs[2] = {ids_val, mask_val};
-    err = mf_run(s, inputs, out_scores);
+    err = mf_run(s, inputs, run_options, out_scores);
   }
   if (ids_val) s->api->ReleaseValue(ids_val);
   if (mask_val) s->api->ReleaseValue(mask_val);
@@ -253,8 +267,8 @@ func (s *scorer) Close() error {
 	return nil
 }
 
-// Score tokenizes one chunk and runs the model. ONNX Runtime Run is synchronous,
-// so context cancellation is checked before and after the model call.
+// Score tokenizes one chunk and runs the model. ONNX Runtime Run is synchronous;
+// a watchdog sets the run's terminate flag when the context ends.
 func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (classifier.Scores, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -266,6 +280,9 @@ func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (classifier.
 	if len(ids) == 0 {
 		return nil, errors.New("tokenizer returned no tokens")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	mask := make([]int64, len(ids))
 	for i := range mask {
 		mask[i] = 1
@@ -276,12 +293,30 @@ func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (classifier.
 	if s.session == nil {
 		return nil, errors.New("ONNX session is closed")
 	}
+	var runOptions *C.OrtRunOptions
+	if cErr := C.mf_new_run_options(s.session, &runOptions); cErr != nil {
+		defer C.free(unsafe.Pointer(cErr))
+		return nil, errors.New(C.GoString(cErr))
+	}
+	defer C.mf_release_run_options(s.session, runOptions)
+
+	terminated := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		C.mf_terminate_run(s.session, runOptions)
+		close(terminated)
+	})
 	var scores [2]C.float
 	cErr := C.mf_score_tokens(s.session,
 		(*C.int64_t)(unsafe.Pointer(&ids[0])), (*C.int64_t)(unsafe.Pointer(&mask[0])),
-		C.size_t(len(ids)), &scores[0])
+		C.size_t(len(ids)), runOptions, &scores[0])
+	if !stopCancel() {
+		<-terminated
+	}
 	if cErr != nil {
 		defer C.free(unsafe.Pointer(cErr))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return nil, errors.New(C.GoString(cErr))
 	}
 	if err := ctx.Err(); err != nil {

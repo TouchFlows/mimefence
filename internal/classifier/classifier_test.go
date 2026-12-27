@@ -112,6 +112,29 @@ func TestRunnerTimeout(t *testing.T) {
 	}
 }
 
+func TestRunnerTimeoutWithStuckScorer(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	scorer := fakeScorer{name: "stuck", fn: func(context.Context, Chunk) (Scores, error) {
+		<-release // Ignore context cancellation, like a stuck native call.
+		return nil, nil
+	}}
+	r := NewRunner(scorer, Options{ChunkRunes: 4, OverlapRunes: 0, Workers: 1, QueueSize: 1, Timeout: 20 * time.Millisecond})
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Classify(context.Background(), "abcdef")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want deadline exceeded", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Classify did not return after the timeout")
+	}
+}
+
 func TestRunnerScoresEmptyTextOnce(t *testing.T) {
 	called := 0
 	scorer := fakeScorer{name: "fake", fn: func(_ context.Context, c Chunk) (Scores, error) {

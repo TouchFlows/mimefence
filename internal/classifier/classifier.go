@@ -193,15 +193,25 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 					return
 				}
 				callCtx, cancelCall := context.WithTimeout(workerCtx, r.opts.Timeout)
-				scores, err := r.scorer.Score(callCtx, chunk)
+				resultCh := make(chan scoredChunk, 1)
+				go func(chunk Chunk, ctx context.Context) {
+					scores, err := r.scorer.Score(ctx, chunk)
+					resultCh <- scoredChunk{chunk: chunk, scores: scores, err: err}
+				}(chunk, callCtx)
+				res := scoredChunk{chunk: chunk}
+				select {
+				case res = <-resultCh:
+				case <-callCtx.Done():
+					res.err = callCtx.Err()
+				}
 				cancelCall()
-				if err != nil {
-					if !errors.Is(err, ErrUnavailable) {
-						err = fmt.Errorf("score chunk %d-%d: %w", chunk.Start, chunk.End, err)
+				if res.err != nil {
+					if !errors.Is(res.err, ErrUnavailable) {
+						res.err = fmt.Errorf("score chunk %d-%d: %w", chunk.Start, chunk.End, res.err)
 					}
 					cancel()
 				}
-				out <- scoredChunk{chunk: chunk, scores: scores, err: err}
+				out <- res
 			}
 		}()
 	}
@@ -229,7 +239,7 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 	for s := range out {
 		count++
 		if s.err != nil {
-			if firstErr == nil {
+			if firstErr == nil || errors.Is(s.err, context.DeadlineExceeded) {
 				firstErr = s.err
 			}
 			continue
