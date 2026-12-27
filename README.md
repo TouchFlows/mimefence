@@ -12,9 +12,9 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
 
 ## Status
 
-Phase 2 (in progress): optional classifier interface, chunked bounded runner
-and optional ONNX Runtime CGO backend. The core builds without CGO. No Milter
-yet.
+Phases 1 and 2 are done: core scanner, CLI, optional classifier interface,
+chunked bounded runner and optional ONNX Runtime CGO backend. The core builds
+without CGO. Phase 3 MTA integration is next; there is no Milter yet.
 
 ## Use
 

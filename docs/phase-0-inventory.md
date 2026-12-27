@@ -171,10 +171,18 @@ Rejected options:
 4. Rollback: remove the `-o` option from that line and `postfix reload`. The
    old default list is back immediately.
 
-## Still open
+## Open items settled (27 Dec 2026)
 
-- ARC: confirm none is wanted.
-- Which policy bank should carry the inbound marker if option 10025 is ever
-  chosen.
-- Exact iRedMail release (no `/etc/iredmail-release` file on the host).
-- Direct measurement of peak concurrency under load.
+- ARC: no ARC signer or validator is wanted in Phase 3. MIMEFence never adds,
+  removes or changes `ARC-*` headers; revisit only as a separate decision.
+- Policy bank for fallback 10025: not applicable while the port 25 milter is
+  used. If that fallback is chosen later, add a trusted inbound marker in
+  `50-user` and decide then.
+- Exact iRedMail release: stays unknown (no `/etc/iredmail-release`). Use the
+  component versions listed above as the baseline; this does not block.
+- Peak concurrency: still not directly measured. Start Phase 3 with the
+  default limits (2 classifier workers, 2 s per chunk, 30 s per scan) and
+  fail-open delivery. Measure real concurrency during Phase 4 shadow observation.
+- Fortress-Base on ns3086: not evaluated before Phase 3. Phase 3 uses
+  Fortress-XS v1 (the default config); evaluate Fortress-Base during Phase 4
+  tuning if the false-positive and false-negative review calls for it.
