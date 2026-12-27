@@ -27,7 +27,7 @@ type RecipientPolicy struct {
 	Mode  string `json:"mode"`
 }
 
-// MilterConfig configures the Postfix Milter adapter. Mode is shadow or enforce.
+// MilterConfig configures the Postfix Milter adapter. Mode is shadow, enforce or quarantine.
 // ScanTimeout is a duration string that bounds one whole scan.
 type MilterConfig struct {
 	Socket            string            `json:"socket"`

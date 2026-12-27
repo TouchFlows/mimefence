@@ -75,7 +75,8 @@ type Config struct {
 	// Socket is the Unix socket path used by Run. Serve uses the listener it
 	// is given.
 	Socket string
-	// Mode must be "shadow". An empty mode defaults to "shadow".
+	// Mode is "shadow", "enforce" or "quarantine". An empty mode defaults to
+	// "shadow".
 	Mode string
 	// RecipientPolicies are ordered per-recipient rules. The first matching
 	// rule wins for a recipient; across recipients the most restrictive mode
