@@ -2,24 +2,82 @@
 package inspect
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/TouchFlows/mimefence/internal/classifier"
 	"github.com/TouchFlows/mimefence/internal/message"
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
-// Scan parses no input itself: it inspects a parsed message and returns the
-// structured verdict. It never calls a classifier.
+// Options controls the optional classifier step.
+type Options struct {
+	Classifier classifier.Classifier
+	Threshold  float64
+}
+
+// Scan inspects a parsed message with deterministic checks only.
 func Scan(m *message.Message) verdict.Verdict {
 	return verdict.New(Findings(m))
 }
 
 // Findings returns the deterministic findings for a message.
 func Findings(m *message.Message) []verdict.Finding {
+	return findingsFor(m, message.Extract(m))
+}
+
+// ScanWithOptions runs deterministic checks and, when configured, the
+// optional classifier. If the classifier fails or is unavailable, deterministic
+// findings are kept. A scan with no findings and an unavailable classifier is
+// reported as unavailable, never clean.
+func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verdict.Verdict {
 	ex := message.Extract(m)
+	findings := findingsFor(m, ex)
+	v := verdict.New(findings)
+	if opts.Classifier == nil {
+		return v
+	}
+	threshold := opts.Threshold
+	if threshold <= 0 {
+		threshold = classifier.DefaultThreshold
+	}
+	res, err := opts.Classifier.Classify(ctx, ex.ClassifierInput)
+	if err != nil {
+		v.Classifier = &verdict.ClassifierSummary{
+			Status:  "unavailable",
+			Backend: opts.Classifier.Name(),
+			Reason:  err.Error(),
+		}
+		if len(findings) == 0 {
+			v.Status = verdict.StatusUnavailable
+		}
+		return v
+	}
+	score := res.Score
+	v.Classifier = &verdict.ClassifierSummary{
+		Status:   "ok",
+		Backend:  opts.Classifier.Name(),
+		RawScore: &score,
+		Chunks:   res.Chunks,
+	}
+	if res.Score >= threshold {
+		v.Findings = append(v.Findings, verdict.Finding{
+			RuleID:   "CLF-001",
+			Category: verdict.CategoryClassifier,
+			Severity: verdict.SeverityMedium,
+			Title:    "Classifier flagged instruction-like content",
+			Evidence: fmt.Sprintf("raw score %.3f at or above raw threshold %.3f (not a probability); chunk %d-%d", res.Score, threshold, res.Chunk.Start, res.Chunk.End),
+			Location: verdict.Location{Part: "classifier"},
+		})
+		v.Status = verdict.StatusSuspicious
+	}
+	return v
+}
+
+func findingsFor(m *message.Message, ex message.Extraction) []verdict.Finding {
 	var findings []verdict.Finding
 
 	if strings.TrimSpace(m.Subject) != "" {

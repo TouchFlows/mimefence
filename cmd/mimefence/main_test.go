@@ -77,6 +77,65 @@ func buildCLI(t *testing.T) string {
 
 // TestCLIEntryPoint exercises the real binary through main(). It checks both
 // admitted invocations (scan of .eml files) and rejected ones (usage errors).
+func runCLI(t *testing.T, bin string, args ...string) (int, string, string) {
+	t.Helper()
+	cmd := exec.Command(bin, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Fatalf("run binary: %v", err)
+		}
+		code = exitErr.ExitCode()
+	}
+	return code, stdout.String(), stderr.String()
+}
+
+func TestCLIUnavailableClassifierFallback(t *testing.T) {
+	bin := buildCLI(t)
+	benign := filepath.Join("..", "..", "testdata", "benign", "plain.eml")
+	attack := filepath.Join("..", "..", "testdata", "attacks", "hidden-instruction.eml")
+
+	code, stdout, stderr := runCLI(t, bin, "scan", "--classifier=onnx", "--model", "model.onnx", "--tokenizer", "tokenizer.json", benign)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	var v verdict.Verdict
+	if err := json.Unmarshal([]byte(stdout), &v); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	if v.Status != verdict.StatusUnavailable || v.Classifier == nil || v.Classifier.Status != "unavailable" || v.Classifier.Backend != "onnx" {
+		t.Fatalf("benign fallback verdict = %+v", v)
+	}
+	if len(v.Findings) != 0 {
+		t.Fatalf("findings = %+v, want none", v.Findings)
+	}
+
+	code, stdout, stderr = runCLI(t, bin, "scan", "--classifier", "onnx", attack)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	v = verdict.Verdict{}
+	if err := json.Unmarshal([]byte(stdout), &v); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	if v.Status != verdict.StatusSuspicious || v.Classifier == nil || v.Classifier.Status != "unavailable" {
+		t.Fatalf("attack fallback verdict = %+v", v)
+	}
+	if len(v.Findings) == 0 {
+		t.Fatal("deterministic findings lost")
+	}
+
+	code, _, stderr = runCLI(t, bin, "scan", "--classifier", "bogus", benign)
+	if code != 2 || !strings.Contains(stderr, "unknown classifier backend") {
+		t.Fatalf("unknown backend: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
 func TestCLIEntryPoint(t *testing.T) {
 	bin := buildCLI(t)
 	benign := filepath.Join("..", "..", "testdata", "benign", "plain.eml")

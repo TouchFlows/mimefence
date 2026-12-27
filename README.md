@@ -12,14 +12,43 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
 
 ## Status
 
-Phase 1: core scanner and CLI. `mimefence scan file.eml` prints a structured
-JSON verdict. No Milter and no ONNX classifier yet.
+Phase 2 (in progress): optional classifier interface, chunked bounded runner
+and optional ONNX Runtime CGO backend. The core builds without CGO. No Milter
+yet.
 
 ## Use
 
 ```bash
 go build ./cmd/mimefence
 ./mimefence scan testdata/attacks/hidden-instruction.eml
+./mimefence scan --classifier onnx testdata/benign/plain.eml
+# Fortress-XS (attack logit is output 0; calibrate the threshold)
+./mimefence scan --classifier onnx --model model.int8.onnx --tokenizer tokenizer.json \
+  --threshold 2.76 testdata/benign/plain.eml
+```
+
+The classifier is optional. `--classifier onnx` requests the optional
+backend; when it is not available, deterministic findings are kept and a scan
+with no findings is reported as `unavailable`, never `clean`. Classifier
+scores are raw model scores, not probabilities.
+
+Building the optional backend needs ONNX Runtime 1.30.0 headers and a matching
+`libonnxruntime` on the CGO include and library path:
+
+```bash
+CGO_ENABLED=1 go build -tags onnx ./cmd/mimefence
+```
+
+The ONNX backend uses the Fortress token-id contract: int64 inputs
+`input_ids` and `attention_mask`, and output `logits` (output 0 is attack,
+output 1 is harmful). Pass `--tokenizer` with a HuggingFace `tokenizer.json`;
+the built-in loader supports the Fortress/DeBERTa-v3 Unigram tokenizer. The
+optional real-model test runs when its paths are set:
+
+```bash
+MIMEFENCE_FORTRESS_MODEL=model.int8.onnx \
+MIMEFENCE_FORTRESS_TOKENIZER=tokenizer.json \
+CGO_ENABLED=1 go test -tags onnx ./internal/classifier/onnx
 ```
 
 The scanner emits `schema_version`, `status` (`clean`, `suspicious` or

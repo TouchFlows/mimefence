@@ -31,6 +31,7 @@ const (
 	CategoryHiddenHTML         Category = "hidden-html"
 	CategoryUnicodeObfuscation Category = "unicode-obfuscation"
 	CategoryInstructionPattern Category = "instruction-pattern"
+	CategoryClassifier         Category = "classifier"
 )
 
 // Location says where in the message a finding was seen.
@@ -52,11 +53,21 @@ type Finding struct {
 	Location Location `json:"location"`
 }
 
+// ClassifierSummary reports the optional classifier state for one scan.
+type ClassifierSummary struct {
+	Status   string   `json:"status"`
+	Backend  string   `json:"backend,omitempty"`
+	Reason   string   `json:"reason,omitempty"`
+	RawScore *float64 `json:"raw_score,omitempty"`
+	Chunks   int      `json:"chunks,omitempty"`
+}
+
 // Verdict is the structured result for one message.
 type Verdict struct {
-	SchemaVersion string    `json:"schema_version"`
-	Status        Status    `json:"status"`
-	Findings      []Finding `json:"findings"`
+	SchemaVersion string             `json:"schema_version"`
+	Status        Status             `json:"status"`
+	Findings      []Finding          `json:"findings"`
+	Classifier    *ClassifierSummary `json:"classifier,omitempty"`
 }
 
 // New builds a verdict from findings. No findings means clean; any finding
