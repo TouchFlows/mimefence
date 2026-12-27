@@ -12,7 +12,19 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
 
 ## Status
 
-Phase 0: read-only inventory of the target mail server. No code yet.
+Phase 1: core scanner and CLI. `mimefence scan file.eml` prints a structured
+JSON verdict. No Milter and no ONNX classifier yet.
+
+## Use
+
+```bash
+go build ./cmd/mimefence
+./mimefence scan testdata/attacks/hidden-instruction.eml
+```
+
+The scanner emits `schema_version`, `status` (`clean`, `suspicious` or
+`unavailable`) and explainable `findings`. A finding has a rule ID, category,
+severity, short evidence excerpt and location.
 
 ## Principles
 
