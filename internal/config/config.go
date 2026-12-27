@@ -8,14 +8,25 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
+	"github.com/TouchFlows/mimefence/internal/policy"
 )
 
 // Config is the top-level JSON configuration.
 type Config struct {
 	Classifier ClassifierConfig `json:"classifier"`
+	Milter     MilterConfig     `json:"milter"`
+}
+
+// MilterConfig configures the Postfix Milter adapter. Mode is shadow only in
+// Phase 3. ScanTimeout is a duration string that bounds one whole scan.
+type MilterConfig struct {
+	Socket      string `json:"socket"`
+	Mode        string `json:"mode"`
+	ScanTimeout string `json:"scan_timeout"`
 }
 
 // ClassifierConfig configures the optional classifier backend, limits and
@@ -40,6 +51,11 @@ func Default() Config {
 			Timeout:      "2s",
 			TotalTimeout: "30s",
 			Thresholds:   classifier.DefaultThresholds(),
+		},
+		Milter: MilterConfig{
+			Socket:      "/var/spool/postfix/mimefence/mimefence.sock",
+			Mode:        policy.ModeShadow,
+			ScanTimeout: "30s",
 		},
 	}
 }
@@ -101,6 +117,22 @@ func Parse(data []byte) (Config, error) {
 		if d <= 0 {
 			return Config{}, fmt.Errorf("classifier %s must be > 0, got %s", field.name, field.value)
 		}
+	}
+	if cfg.Milter.Mode == "" {
+		cfg.Milter.Mode = policy.ModeShadow
+	}
+	if !policy.ValidMode(cfg.Milter.Mode) {
+		return Config{}, fmt.Errorf("milter mode must be %s, got %q", policy.ModeShadow, cfg.Milter.Mode)
+	}
+	if strings.TrimSpace(cfg.Milter.Socket) == "" {
+		return Config{}, errors.New("milter socket must not be empty")
+	}
+	d, err := time.ParseDuration(cfg.Milter.ScanTimeout)
+	if err != nil {
+		return Config{}, fmt.Errorf("milter scan_timeout: %w", err)
+	}
+	if d <= 0 {
+		return Config{}, fmt.Errorf("milter scan_timeout must be > 0, got %s", cfg.Milter.ScanTimeout)
 	}
 	return cfg, nil
 }

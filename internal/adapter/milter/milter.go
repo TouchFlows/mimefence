@@ -1,0 +1,576 @@
+// Package milter implements a Postfix before-queue Milter adapter for
+// MIMEFence. It depends on the inspection core and never the reverse.
+//
+// The adapter is external-inbound only and shadow mode only: it adds
+// informational X-MIMEFence-* headers to scanned messages and always lets
+// delivery continue. A scanner error, timeout or protocol failure never
+// rejects or defers a message.
+package milter
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/TouchFlows/mimefence/internal/policy"
+	"github.com/TouchFlows/mimefence/internal/verdict"
+)
+
+const (
+	version = 6
+
+	// MTA -> milter commands.
+	cmdAbort   = 'A'
+	cmdBody    = 'B'
+	cmdConnect = 'C'
+	cmdMacro   = 'D'
+	cmdBodyEOM = 'E'
+	cmdHelo    = 'H'
+	cmdQuitNC  = 'K'
+	cmdHeader  = 'L'
+	cmdMail    = 'M'
+	cmdEOH     = 'N'
+	cmdOptneg  = 'O'
+	cmdQuit    = 'Q'
+	cmdRcpt    = 'R'
+	cmdData    = 'T'
+	cmdUnknown = 'U'
+
+	// Milter -> MTA responses.
+	respAddHeader    = 'h'
+	respChangeHeader = 'm'
+	respContinue     = 'c'
+	respOptneg       = 'O'
+
+	actionAddHeaders    = 0x00000001
+	actionChangeHeaders = 0x00000010
+
+	defaultScanTimeout = 30 * time.Second
+	maxPacketSize      = 1 << 20
+)
+
+// ScanFunc inspects one raw RFC 822 message. It returns a verdict; an error
+// or panic in the function is handled as unavailable by the adapter.
+type ScanFunc func(ctx context.Context, raw []byte) verdict.Verdict
+
+// Config controls the Milter server.
+type Config struct {
+	// Socket is the Unix socket path used by Run. Serve uses the listener it
+	// is given.
+	Socket string
+	// Mode must be "shadow". An empty mode defaults to "shadow".
+	Mode string
+	// ScanTimeout bounds one whole scan. Zero uses 30s.
+	ScanTimeout time.Duration
+	// Scan is the inspection function. A nil Scan returns unavailable.
+	Scan ScanFunc
+	// Logf receives safe operational logs. Message content is never logged.
+	Logf func(format string, args ...any)
+}
+
+// Server is a Milter server.
+type Server struct {
+	cfg Config
+}
+
+// New validates cfg and returns a server.
+func New(cfg Config) (*Server, error) {
+	if cfg.Mode == "" {
+		cfg.Mode = policy.ModeShadow
+	}
+	if !policy.ValidMode(cfg.Mode) {
+		return nil, fmt.Errorf("unsupported milter mode %q (only shadow is supported)", cfg.Mode)
+	}
+	if cfg.ScanTimeout < 0 {
+		return nil, fmt.Errorf("scan timeout must be > 0, got %s", cfg.ScanTimeout)
+	}
+	if cfg.ScanTimeout == 0 {
+		cfg.ScanTimeout = defaultScanTimeout
+	}
+	if cfg.Scan == nil {
+		cfg.Scan = func(context.Context, []byte) verdict.Verdict {
+			return verdict.Unavailable()
+		}
+	}
+	if cfg.Logf == nil {
+		cfg.Logf = func(string, ...any) {}
+	}
+	return &Server{cfg: cfg}, nil
+}
+
+// Run listens on Config.Socket, serves until ctx is done, and removes the
+// socket file on exit.
+func (s *Server) Run(ctx context.Context) error {
+	ln, err := s.listen()
+	if err != nil {
+		return err
+	}
+	defer os.Remove(s.cfg.Socket)
+	return s.Serve(ctx, ln)
+}
+
+func (s *Server) listen() (net.Listener, error) {
+	if strings.TrimSpace(s.cfg.Socket) == "" {
+		return nil, errors.New("milter socket path is empty")
+	}
+	if dir := filepath.Dir(s.cfg.Socket); dir != "." {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return nil, fmt.Errorf("create milter socket directory: %w", err)
+		}
+	}
+	if fi, err := os.Lstat(s.cfg.Socket); err == nil {
+		if fi.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("milter socket path %s exists and is not a socket", s.cfg.Socket)
+		}
+		if err := os.Remove(s.cfg.Socket); err != nil {
+			return nil, fmt.Errorf("remove stale milter socket: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("check milter socket path: %w", err)
+	}
+	ln, err := net.Listen("unix", s.cfg.Socket)
+	if err != nil {
+		return nil, fmt.Errorf("listen on milter socket: %w", err)
+	}
+	if err := os.Chmod(s.cfg.Socket, 0o660); err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("set milter socket permissions: %w", err)
+	}
+	return ln, nil
+}
+
+// Serve accepts Milter connections on ln until ctx is done. Active
+// connections are closed on shutdown so Postfix falls back to its default
+// action (accept).
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	defer ln.Close()
+
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		conns = make(map[net.Conn]bool)
+	)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			ln.Close()
+			mu.Lock()
+			for c := range conns {
+				c.Close()
+			}
+			mu.Unlock()
+		case <-done:
+		}
+	}()
+
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				wg.Wait()
+				return nil
+			}
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				continue
+			}
+			wg.Wait()
+			return err
+		}
+		mu.Lock()
+		if ctx.Err() != nil {
+			mu.Unlock()
+			conn.Close()
+			continue
+		}
+		conns[conn] = true
+		mu.Unlock()
+		wg.Add(1)
+		go func(c net.Conn) {
+			defer wg.Done()
+			defer func() {
+				mu.Lock()
+				delete(conns, c)
+				mu.Unlock()
+				c.Close()
+			}()
+			s.handle(ctx, c)
+		}(conn)
+	}
+}
+
+func (s *Server) handle(ctx context.Context, conn net.Conn) {
+	sess := &session{
+		server:       s,
+		conn:         conn,
+		r:            bufio.NewReaderSize(conn, 64*1024),
+		w:            bufio.NewWriterSize(conn, 64*1024),
+		macros:       make(map[string]string),
+		headerCounts: make(map[string]int),
+	}
+	if err := sess.run(ctx); err != nil && !isNormalClose(err) {
+		s.cfg.Logf("milter connection error: %v", err)
+	}
+}
+
+func isNormalClose(err error) bool {
+	return errors.Is(err, io.EOF) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE)
+}
+
+type header struct {
+	name  string
+	value string
+}
+
+type session struct {
+	server *Server
+	conn   net.Conn
+	r      *bufio.Reader
+	w      *bufio.Writer
+
+	negotiated bool
+	actions    uint32
+	macros     map[string]string
+
+	headers      []header
+	headerCounts map[string]int
+	body         bytes.Buffer
+}
+
+func (s *session) run(ctx context.Context) error {
+	for {
+		cmd, data, err := s.readPacket()
+		if err != nil {
+			return err
+		}
+		if !s.negotiated {
+			if cmd != cmdOptneg {
+				return fmt.Errorf("expected options negotiation, got command %q", cmd)
+			}
+			if err := s.handleOptneg(data); err != nil {
+				return err
+			}
+			continue
+		}
+		switch cmd {
+		case cmdOptneg:
+			if err := s.handleOptneg(data); err != nil {
+				return err
+			}
+		case cmdMacro:
+			s.handleMacro(data)
+		case cmdConnect, cmdHelo, cmdData, cmdUnknown:
+			if err := s.respondContinue(); err != nil {
+				return err
+			}
+		case cmdMail:
+			s.resetMessage()
+			if err := s.respondContinue(); err != nil {
+				return err
+			}
+		case cmdRcpt:
+			if err := s.respondContinue(); err != nil {
+				return err
+			}
+		case cmdHeader:
+			s.handleHeader(data)
+			if err := s.respondContinue(); err != nil {
+				return err
+			}
+		case cmdEOH:
+			if err := s.respondContinue(); err != nil {
+				return err
+			}
+		case cmdBody:
+			s.body.Write(data)
+			if err := s.respondContinue(); err != nil {
+				return err
+			}
+		case cmdBodyEOM:
+			if err := s.handleBodyEOM(ctx); err != nil {
+				return err
+			}
+		case cmdAbort:
+			s.resetMessage()
+			s.clearMessageMacros()
+		case cmdQuitNC:
+			s.resetMessage()
+			s.macros = make(map[string]string)
+		case cmdQuit:
+			return nil
+		default:
+			return fmt.Errorf("unexpected milter command %q", cmd)
+		}
+	}
+}
+
+func (s *session) readPacket() (byte, []byte, error) {
+	var hdr [4]byte
+	if _, err := io.ReadFull(s.r, hdr[:]); err != nil {
+		return 0, nil, err
+	}
+	n := binary.BigEndian.Uint32(hdr[:])
+	if n < 1 || n > maxPacketSize {
+		return 0, nil, fmt.Errorf("invalid milter packet length %d", n)
+	}
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(s.r, buf); err != nil {
+		return 0, nil, err
+	}
+	return buf[0], buf[1:], nil
+}
+
+func (s *session) writePacket(cmd byte, data []byte) error {
+	var hdr [5]byte
+	binary.BigEndian.PutUint32(hdr[:4], uint32(len(data)+1))
+	hdr[4] = cmd
+	if _, err := s.w.Write(hdr[:]); err != nil {
+		return err
+	}
+	if len(data) > 0 {
+		if _, err := s.w.Write(data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *session) respondContinue() error {
+	if err := s.writePacket(respContinue, nil); err != nil {
+		return err
+	}
+	return s.w.Flush()
+}
+
+func (s *session) handleOptneg(data []byte) error {
+	if len(data) < 12 {
+		return errors.New("short options negotiation packet")
+	}
+	mtaversion := binary.BigEndian.Uint32(data[0:4])
+	mtaActions := binary.BigEndian.Uint32(data[4:8])
+
+	negotiatedVersion := uint32(version)
+	if mtaversion < negotiatedVersion {
+		negotiatedVersion = mtaversion
+	}
+	s.actions = (actionAddHeaders | actionChangeHeaders) & mtaActions
+	s.negotiated = true
+
+	var payload [12]byte
+	binary.BigEndian.PutUint32(payload[0:4], negotiatedVersion)
+	binary.BigEndian.PutUint32(payload[4:8], s.actions)
+	binary.BigEndian.PutUint32(payload[8:12], 0)
+	if err := s.writePacket(respOptneg, payload[:]); err != nil {
+		return err
+	}
+	return s.w.Flush()
+}
+
+func (s *session) handleMacro(data []byte) {
+	if len(data) < 2 {
+		return
+	}
+	// data[0] is the command code the macros apply to. The remaining bytes
+	// are alternating NUL-terminated names and values.
+	parts := bytes.Split(data[1:], []byte{0})
+	for i := 0; i+1 < len(parts); i += 2 {
+		name := strings.TrimSpace(string(parts[i]))
+		if name == "" {
+			continue
+		}
+		if strings.HasPrefix(name, "{") && strings.HasSuffix(name, "}") {
+			name = name[1 : len(name)-1]
+		}
+		s.macros[name] = string(parts[i+1])
+	}
+}
+
+func (s *session) handleHeader(data []byte) {
+	i := bytes.IndexByte(data, 0)
+	if i < 0 {
+		return
+	}
+	name := string(data[:i])
+	value := ""
+	if j := bytes.IndexByte(data[i+1:], 0); j >= 0 {
+		value = string(data[i+1 : i+1+j])
+	} else {
+		value = string(data[i+1:])
+	}
+	if name == "" {
+		return
+	}
+	s.headers = append(s.headers, header{name: name, value: value})
+	s.headerCounts[strings.ToLower(strings.TrimSpace(name))]++
+}
+
+func (s *session) handleBodyEOM(ctx context.Context) error {
+	boundary := policy.Boundary{
+		DaemonPort: s.macros["daemon_port"],
+		AuthAuthen: s.macros["auth_authen"],
+		AuthType:   s.macros["auth_type"],
+	}
+	external := policy.ExternalInbound(boundary)
+	var (
+		v       verdict.Verdict
+		elapsed time.Duration
+	)
+	if external {
+		start := time.Now()
+		v = s.scan(ctx, s.rawMessage())
+		elapsed = time.Since(start)
+	}
+
+	// Always remove sender-supplied reserved headers when the MTA allows it,
+	// even for mail that is not scanned. If removal is not possible, do not add
+	// our own headers: leaving a spoofed header next to a valid result is worse.
+	canAdd := true
+	if s.actions&actionChangeHeaders != 0 {
+		if err := s.writeDeleteReservedHeaders(); err != nil {
+			return err
+		}
+	} else if s.hasReservedHeaders() {
+		canAdd = false
+		s.server.cfg.Logf("cannot remove sender-supplied %s headers: MTA did not grant change-header action", policy.HeaderPrefix)
+	}
+	if external && canAdd && s.actions&actionAddHeaders != 0 {
+		for _, h := range policy.ShadowHeaders(v) {
+			if err := s.writeAddHeader(h.Name, h.Value); err != nil {
+				return err
+			}
+		}
+	}
+	if external {
+		s.server.cfg.Logf("scan queue=%q status=%s findings=%d duration_ms=%d",
+			s.macros["i"], v.Status, len(v.Findings), elapsed.Milliseconds())
+	}
+	if err := s.writePacket(respContinue, nil); err != nil {
+		return err
+	}
+	if err := s.w.Flush(); err != nil {
+		return err
+	}
+	s.resetMessage()
+	s.clearMessageMacros()
+	return nil
+}
+
+func (s *session) hasReservedHeaders() bool {
+	for _, h := range s.headers {
+		if policy.IsMIMEFenceHeader(h.name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *session) writeDeleteReservedHeaders() error {
+	seen := make(map[string]bool)
+	for _, h := range s.headers {
+		if !policy.IsMIMEFenceHeader(h.name) {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(h.name))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		count := s.headerCounts[key]
+		// Delete from the last occurrence to the first so per-name indexes
+		// keep their meaning on every MTA.
+		for idx := count; idx >= 1; idx-- {
+			payload := make([]byte, 0, 4+len(h.name)+2)
+			payload = binary.BigEndian.AppendUint32(payload, uint32(idx))
+			payload = append(payload, h.name...)
+			payload = append(payload, 0, 0) // NUL-terminated name, empty value
+			if err := s.writePacket(respChangeHeader, payload); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *session) writeAddHeader(name, value string) error {
+	payload := make([]byte, 0, len(name)+len(value)+2)
+	payload = append(payload, name...)
+	payload = append(payload, 0)
+	payload = append(payload, value...)
+	payload = append(payload, 0)
+	return s.writePacket(respAddHeader, payload)
+}
+
+func (s *session) rawMessage() []byte {
+	var b bytes.Buffer
+	for _, h := range s.headers {
+		b.WriteString(h.name)
+		b.WriteString(": ")
+		b.WriteString(h.value)
+		b.WriteString("\r\n")
+	}
+	b.WriteString("\r\n")
+	b.Write(s.body.Bytes())
+	return b.Bytes()
+}
+
+func (s *session) resetMessage() {
+	s.headers = nil
+	s.headerCounts = make(map[string]int)
+	s.body.Reset()
+}
+
+func (s *session) clearMessageMacros() {
+	delete(s.macros, "auth_authen")
+	delete(s.macros, "auth_type")
+	delete(s.macros, "i")
+}
+
+// scan runs Scan under a hard deadline. Panics and timeouts become
+// unavailable and never stop delivery.
+func (s *session) scan(ctx context.Context, raw []byte) verdict.Verdict {
+	scanCtx, cancel := context.WithTimeout(ctx, s.server.cfg.ScanTimeout)
+	defer cancel()
+	result := make(chan verdict.Verdict, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				// Log only the panic type: the value may contain message content.
+				s.server.cfg.Logf("scan panic (%T)", r)
+				result <- verdict.Unavailable()
+			}
+		}()
+		result <- s.server.cfg.Scan(scanCtx, raw)
+	}()
+	select {
+	case v := <-result:
+		return normalizeVerdict(v)
+	case <-scanCtx.Done():
+		s.server.cfg.Logf("scan timeout after %s", s.server.cfg.ScanTimeout)
+		return verdict.Unavailable()
+	}
+}
+
+func normalizeVerdict(v verdict.Verdict) verdict.Verdict {
+	switch v.Status {
+	case verdict.StatusClean, verdict.StatusSuspicious, verdict.StatusUnavailable:
+		return v
+	default:
+		return verdict.Unavailable()
+	}
+}

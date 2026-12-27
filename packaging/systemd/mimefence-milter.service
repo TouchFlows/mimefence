@@ -1,0 +1,26 @@
+[Unit]
+Description=MIMEFence shadow Milter for Postfix port 25
+Documentation=https://github.com/TouchFlows/mimefence
+After=network.target systemd-tmpfiles-setup.service
+Before=postfix.service
+
+[Service]
+Type=simple
+User=mimefence
+Group=postfix
+ExecStart=/usr/local/bin/mimefence milter --config /etc/mimefence/mimefence.json
+Restart=on-failure
+RestartSec=2s
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/spool/postfix/mimefence
+
+[Install]
+WantedBy=multi-user.target
