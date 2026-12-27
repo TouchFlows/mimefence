@@ -217,9 +217,11 @@ import (
 )
 
 type scorer struct {
-	mu        sync.RWMutex
+	mu        sync.Mutex
 	session   *C.mf_session
 	tokenizer *Tokenizer
+	active    int
+	closed    bool
 }
 
 func open(cfg Config) (classifier.Scorer, error) {
@@ -257,14 +259,29 @@ func open(cfg Config) (classifier.Scorer, error) {
 func (s *scorer) Name() string { return "onnx" }
 
 // Close releases the ONNX Runtime session. It is safe to call more than once.
+// Close does not wait for an active Score call. If a native run does not return
+// after termination is requested, the run keeps its session until it returns,
+// but Close returns and shutdown does not hang.
 func (s *scorer) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.session != nil {
+	s.closed = true
+	s.releaseSessionLocked()
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *scorer) release() {
+	s.mu.Lock()
+	s.active--
+	s.releaseSessionLocked()
+	s.mu.Unlock()
+}
+
+func (s *scorer) releaseSessionLocked() {
+	if s.closed && s.active == 0 && s.session != nil {
 		C.mf_close(s.session)
 		s.session = nil
 	}
-	return nil
 }
 
 // Score tokenizes one chunk and runs the model. ONNX Runtime Run is synchronous;
@@ -288,25 +305,30 @@ func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (classifier.
 		mask[i] = 1
 	}
 
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.session == nil {
+	s.mu.Lock()
+	if s.closed || s.session == nil {
+		s.mu.Unlock()
 		return nil, errors.New("ONNX session is closed")
 	}
+	s.active++
+	session := s.session
+	s.mu.Unlock()
+	defer s.release()
+
 	var runOptions *C.OrtRunOptions
-	if cErr := C.mf_new_run_options(s.session, &runOptions); cErr != nil {
+	if cErr := C.mf_new_run_options(session, &runOptions); cErr != nil {
 		defer C.free(unsafe.Pointer(cErr))
 		return nil, errors.New(C.GoString(cErr))
 	}
-	defer C.mf_release_run_options(s.session, runOptions)
+	defer C.mf_release_run_options(session, runOptions)
 
 	terminated := make(chan struct{})
 	stopCancel := context.AfterFunc(ctx, func() {
-		C.mf_terminate_run(s.session, runOptions)
+		C.mf_terminate_run(session, runOptions)
 		close(terminated)
 	})
 	var scores [2]C.float
-	cErr := C.mf_score_tokens(s.session,
+	cErr := C.mf_score_tokens(session,
 		(*C.int64_t)(unsafe.Pointer(&ids[0])), (*C.int64_t)(unsafe.Pointer(&mask[0])),
 		C.size_t(len(ids)), runOptions, &scores[0])
 	if !stopCancel() {
