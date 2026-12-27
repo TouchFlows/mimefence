@@ -56,8 +56,12 @@ const (
 	actionAddHeaders    = 0x00000001
 	actionChangeHeaders = 0x00000010
 
-	defaultScanTimeout = 30 * time.Second
-	maxPacketSize      = 1 << 20
+	defaultScanTimeout     = 30 * time.Second
+	defaultMaxMessageBytes = 64 << 20
+	defaultMaxConnections  = 64
+	maxPacketSize          = 1 << 20
+	maxReservedHeaders     = 64
+	maxReservedNames       = 16
 )
 
 // ScanFunc inspects one raw RFC 822 message. It returns a verdict; an error
@@ -73,6 +77,10 @@ type Config struct {
 	Mode string
 	// ScanTimeout bounds one whole scan. Zero uses 30s.
 	ScanTimeout time.Duration
+	// MaxMessageBytes bounds buffered message bytes. Zero uses 64 MiB.
+	MaxMessageBytes int
+	// MaxConnections bounds concurrent Milter connections. Zero uses 64.
+	MaxConnections int
 	// Scan is the inspection function. A nil Scan returns unavailable.
 	Scan ScanFunc
 	// Logf receives safe operational logs. Message content is never logged.
@@ -97,6 +105,18 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.ScanTimeout == 0 {
 		cfg.ScanTimeout = defaultScanTimeout
+	}
+	if cfg.MaxMessageBytes < 0 {
+		return nil, fmt.Errorf("max message bytes must be > 0, got %d", cfg.MaxMessageBytes)
+	}
+	if cfg.MaxMessageBytes == 0 {
+		cfg.MaxMessageBytes = defaultMaxMessageBytes
+	}
+	if cfg.MaxConnections < 0 {
+		return nil, fmt.Errorf("max connections must be > 0, got %d", cfg.MaxConnections)
+	}
+	if cfg.MaxConnections == 0 {
+		cfg.MaxConnections = defaultMaxConnections
 	}
 	if cfg.Scan == nil {
 		cfg.Scan = func(context.Context, []byte) verdict.Verdict {
@@ -196,6 +216,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			conn.Close()
 			continue
 		}
+		if len(conns) >= s.cfg.MaxConnections {
+			mu.Unlock()
+			conn.Close()
+			s.cfg.Logf("connection limit reached (%d); closing new connection", s.cfg.MaxConnections)
+			continue
+		}
 		conns[conn] = true
 		mu.Unlock()
 		wg.Add(1)
@@ -214,12 +240,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 
 func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	sess := &session{
-		server:       s,
-		conn:         conn,
-		r:            bufio.NewReaderSize(conn, 64*1024),
-		w:            bufio.NewWriterSize(conn, 64*1024),
-		macros:       make(map[string]string),
-		headerCounts: make(map[string]int),
+		server:   s,
+		conn:     conn,
+		r:        bufio.NewReaderSize(conn, 64*1024),
+		w:        bufio.NewWriterSize(conn, 64*1024),
+		macros:   make(map[string]string),
+		reserved: make(map[string]reservedHeader),
 	}
 	if err := sess.run(ctx); err != nil && !isNormalClose(err) {
 		s.cfg.Logf("milter connection error: %v", err)
@@ -238,6 +264,11 @@ type header struct {
 	value string
 }
 
+type reservedHeader struct {
+	name  string
+	count int
+}
+
 type session struct {
 	server *Server
 	conn   net.Conn
@@ -248,9 +279,13 @@ type session struct {
 	actions    uint32
 	macros     map[string]string
 
-	headers      []header
-	headerCounts map[string]int
-	body         bytes.Buffer
+	headers          []header
+	reserved         map[string]reservedHeader
+	reservedTracked  int
+	reservedOverflow bool
+	body             bytes.Buffer
+	buffered         int
+	tooLarge         bool
 }
 
 func (s *session) run(ctx context.Context) error {
@@ -298,7 +333,14 @@ func (s *session) run(ctx context.Context) error {
 				return err
 			}
 		case cmdBody:
-			s.body.Write(data)
+			if !s.tooLarge {
+				if s.addBytes(len(data)) {
+					_, _ = s.body.Write(data)
+				} else {
+					s.headers = nil
+					s.body = bytes.Buffer{}
+				}
+			}
 			if err := s.respondContinue(); err != nil {
 				return err
 			}
@@ -416,8 +458,38 @@ func (s *session) handleHeader(data []byte) {
 	if name == "" {
 		return
 	}
-	s.headers = append(s.headers, header{name: name, value: value})
-	s.headerCounts[strings.ToLower(strings.TrimSpace(name))]++
+	if policy.IsMIMEFenceHeader(name) {
+		s.trackReserved(name)
+	}
+	if s.tooLarge {
+		return
+	}
+	if s.addBytes(len(name) + len(value) + 4) {
+		s.headers = append(s.headers, header{name: name, value: value})
+		return
+	}
+	s.headers = nil
+	s.body = bytes.Buffer{}
+}
+
+// trackReserved keeps only bounded per-name counts, so oversized messages with
+// many sender-supplied reserved headers cannot keep growing session memory.
+func (s *session) trackReserved(name string) {
+	if s.reservedOverflow {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(name))
+	info, ok := s.reserved[key]
+	if !ok && len(s.reserved) >= maxReservedNames || s.reservedTracked >= maxReservedHeaders {
+		s.reservedOverflow = true
+		return
+	}
+	if !ok {
+		info = reservedHeader{name: name}
+	}
+	info.count++
+	s.reserved[key] = info
+	s.reservedTracked++
 }
 
 func (s *session) handleBodyEOM(ctx context.Context) error {
@@ -432,9 +504,14 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		elapsed time.Duration
 	)
 	if external {
-		start := time.Now()
-		v = s.scan(ctx, s.rawMessage())
-		elapsed = time.Since(start)
+		if s.tooLarge {
+			s.server.cfg.Logf("message exceeds %d byte limit; scan skipped", s.server.cfg.MaxMessageBytes)
+			v = verdict.Unavailable()
+		} else {
+			start := time.Now()
+			v = s.scan(ctx, s.rawMessage())
+			elapsed = time.Since(start)
+		}
 	}
 
 	// Always remove sender-supplied reserved headers when the MTA allows it,
@@ -445,9 +522,13 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		if err := s.writeDeleteReservedHeaders(); err != nil {
 			return err
 		}
-	} else if s.hasReservedHeaders() {
+	} else if len(s.reserved) > 0 {
 		canAdd = false
 		s.server.cfg.Logf("cannot remove sender-supplied %s headers: MTA did not grant change-header action", policy.HeaderPrefix)
+	}
+	if s.reservedOverflow {
+		canAdd = false
+		s.server.cfg.Logf("too many sender-supplied %s headers; result headers not added", policy.HeaderPrefix)
 	}
 	if external && canAdd && s.actions&actionAddHeaders != 0 {
 		for _, h := range policy.ShadowHeaders(v) {
@@ -471,30 +552,11 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	return nil
 }
 
-func (s *session) hasReservedHeaders() bool {
-	for _, h := range s.headers {
-		if policy.IsMIMEFenceHeader(h.name) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *session) writeDeleteReservedHeaders() error {
-	seen := make(map[string]bool)
-	for _, h := range s.headers {
-		if !policy.IsMIMEFenceHeader(h.name) {
-			continue
-		}
-		key := strings.ToLower(strings.TrimSpace(h.name))
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		count := s.headerCounts[key]
+	for _, h := range s.reserved {
 		// Delete from the last occurrence to the first so per-name indexes
 		// keep their meaning on every MTA.
-		for idx := count; idx >= 1; idx-- {
+		for idx := h.count; idx >= 1; idx-- {
 			payload := make([]byte, 0, 4+len(h.name)+2)
 			payload = binary.BigEndian.AppendUint32(payload, uint32(idx))
 			payload = append(payload, h.name...)
@@ -531,8 +593,21 @@ func (s *session) rawMessage() []byte {
 
 func (s *session) resetMessage() {
 	s.headers = nil
-	s.headerCounts = make(map[string]int)
-	s.body.Reset()
+	s.reserved = make(map[string]reservedHeader)
+	s.reservedTracked = 0
+	s.reservedOverflow = false
+	s.body = bytes.Buffer{}
+	s.buffered = 0
+	s.tooLarge = false
+}
+
+func (s *session) addBytes(n int) bool {
+	if s.tooLarge || n > s.server.cfg.MaxMessageBytes-s.buffered {
+		s.tooLarge = true
+		return false
+	}
+	s.buffered += n
+	return true
 }
 
 func (s *session) clearMessageMacros() {

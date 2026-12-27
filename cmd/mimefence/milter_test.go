@@ -28,6 +28,10 @@ func TestMilterCommandValidation(t *testing.T) {
 		{"empty socket", []string{"milter", "--socket", "  "}, "socket"},
 		{"zero scan timeout", []string{"milter", "--scan-timeout", "0s"}, "--scan-timeout"},
 		{"bad scan timeout", []string{"milter", "--scan-timeout", "soon"}, "scan-timeout"},
+		{"zero max message bytes", []string{"milter", "--max-message-bytes", "0"}, "--max-message-bytes"},
+		{"negative max message bytes", []string{"milter", "--max-message-bytes", "-1"}, "--max-message-bytes"},
+		{"zero max connections", []string{"milter", "--max-connections", "0"}, "--max-connections"},
+		{"negative max connections", []string{"milter", "--max-connections", "-1"}, "--max-connections"},
 		{"unknown backend", []string{"milter", "--classifier", "bogus"}, "unknown classifier backend"},
 		{"negative threads", []string{"milter", "--threads", "-1"}, "--threads"},
 	}
