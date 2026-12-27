@@ -5,45 +5,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/TouchFlows/mimefence/internal/classifier/onnx/onnxtest"
 )
 
-const miniTokenizerJSON = `{
-  "added_tokens": [
-    {"id": 0, "content": "[PAD]"},
-    {"id": 1, "content": "[CLS]"},
-    {"id": 2, "content": "[SEP]"},
-    {"id": 3, "content": "[UNK]"}
-  ],
-  "normalizer": {
-    "type": "Sequence",
-    "normalizers": [
-      {"type": "Replace", "pattern": {"Regex": "\\s{2,}|[\\n\\r\\t]"}, "content": " "},
-      {"type": "NFC"},
-      {"type": "Strip", "strip_left": false, "strip_right": true}
-    ]
-  },
-  "pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "always", "split": true},
-  "post_processor": {
-    "type": "TemplateProcessing",
-    "single": [
-      {"SpecialToken": {"id": "[CLS]"}},
-      {"Sequence": {"id": "A"}},
-      {"SpecialToken": {"id": "[SEP]"}}
-    ]
-  },
-  "model": {
-    "type": "Unigram",
-    "unk_id": 3,
-    "byte_fallback": false,
-    "vocab": [
-      ["[PAD]", 0], ["[CLS]", 0], ["[SEP]", 0], ["[UNK]", 0],
-      ["▁hello", -1], ["▁world", -1],
-      ["h", -2], ["e", -2], ["l", -2], ["o", -2], ["▁", -2],
-      ["a", -2], ["b", -2], ["é", -1],
-      ["▁a", -1], ["▁b", -1], ["!", -1]
-    ]
-  }
-}`
+var miniTokenizerJSON = onnxtest.MiniTokenizerJSON
 
 func writeMiniTokenizer(t *testing.T, maxTokens int) *Tokenizer {
 	t.Helper()
