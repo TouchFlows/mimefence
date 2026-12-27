@@ -247,7 +247,7 @@ func (c *testClient) eom() []testResponse {
 		resp := parseResponse(c.t, cmd, data)
 		responses = append(responses, resp)
 		switch cmd {
-		case respContinue:
+		case respContinue, respReject, respTempfail:
 			return responses
 		case respAddHeader, respChangeHeader:
 		default:
@@ -279,6 +279,8 @@ func parseResponse(t *testing.T, cmd byte, data []byte) testResponse {
 		}
 		resp.index = binary.BigEndian.Uint32(data[0:4])
 		resp.name, resp.value = parseCStringPair(t, data[4:])
+	case respReject, respTempfail:
+		// no payload
 	default:
 		t.Fatalf("unexpected response code %q", cmd)
 	}
@@ -721,5 +723,81 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 	}
 	if err := srv.Run(context.Background()); err == nil {
 		t.Fatal("Run with empty socket accepted")
+	}
+}
+
+func TestPerRecipientPolicySkip(t *testing.T) {
+	var scanned int32
+	sock := startTestServer(t, Config{
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			atomic.AddInt32(&scanned, 1)
+			return verdict.New(nil)
+		},
+		RecipientPolicies: []policy.RecipientRule{
+			{Pattern: "skip@example.com", Mode: policy.ModeSkip},
+		},
+	})
+	c := newTestClient(t, sock)
+	// Build a message to the skip recipient.
+	c.envelopeTo("25", "", "<skip@example.com>")
+	c.expectContinue(cmdData, nil)
+	c.header(testHeader{"From", "a@b.com"})
+	c.expectContinue(cmdEOH, nil)
+	c.expectContinue(cmdBody, []byte("hello"))
+	responses := c.eom()
+
+	if got := atomic.LoadInt32(&scanned); got != 0 {
+		t.Fatalf("scan calls = %d, want 0 for skipped recipient", got)
+	}
+	if len(addedMap(responses)) != 0 {
+		t.Fatalf("skipped recipient must not get MIMEFence headers: %+v", responses)
+	}
+}
+
+func TestPerRecipientPolicyMostRestrictive(t *testing.T) {
+	sock := startTestServer(t, Config{
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{{RuleID: "PI-001"}})
+		},
+		RecipientPolicies: []policy.RecipientRule{
+			{Pattern: "@example.com", Mode: policy.ModeEnforce},
+			{Pattern: "*", Mode: policy.ModeShadow},
+		},
+	})
+	c := newTestClient(t, sock)
+	c.envelopeTo("25", "", "<user@example.com>", "<other@other.org>")
+	c.expectContinue(cmdData, nil)
+	c.header(testHeader{"From", "a@b.com"})
+	c.expectContinue(cmdEOH, nil)
+	c.expectContinue(cmdBody, []byte("hello"))
+	responses := c.eom()
+	// Most restrictive among recipients is enforce -> reject.
+	last := responses[len(responses)-1]
+	if last.cmd != respReject {
+		t.Fatalf("expected reject, got %q (responses=%+v)", last.cmd, responses)
+	}
+}
+
+func (c *testClient) envelopeTo(port, auth string, rcpts ...string) {
+	c.t.Helper()
+	c.macro('C', "j", "mx1.test", "{daemon_port}", port)
+	var connect bytes.Buffer
+	connect.WriteString("client.test")
+	connect.WriteByte(0)
+	connect.WriteByte('4')
+	connect.Write([]byte{0, 0})
+	connect.WriteString("203.0.113.5")
+	connect.WriteByte(0)
+	c.expectContinue(cmdConnect, connect.Bytes())
+	c.expectContinue(cmdHelo, append([]byte("helo.test"), 0))
+	kv := []string{"i", "QID123"}
+	if auth != "" {
+		kv = append(kv, "{auth_type}", "plain", "{auth_authen}", auth)
+	}
+	c.macro('M', kv...)
+	c.expectContinue(cmdMail, append([]byte("<sender@example.org>"), 0))
+	for _, rcpt := range rcpts {
+		c.macro('R', "{rcpt_addr}", rcpt)
+		c.expectContinue(cmdRcpt, append([]byte(rcpt), 0))
 	}
 }

@@ -111,6 +111,13 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	srv, err := milter.New(milter.Config{
 		Socket:          cfg.Milter.Socket,
 		Mode:            cfg.Milter.Mode,
+		RecipientPolicies:  func() []policy.RecipientRule {
+			out := make([]policy.RecipientRule, 0, len(cfg.Milter.RecipientPolicies))
+			for _, p := range cfg.Milter.RecipientPolicies {
+				out = append(out, policy.RecipientRule{Pattern: p.Match, Mode: p.Mode})
+			}
+			return out
+		}(),
 		ScanTimeout:     scanTimeout,
 		MaxMessageBytes: cfg.Milter.MaxMessageBytes,
 		MaxConnections:  cfg.Milter.MaxConnections,
@@ -129,3 +136,4 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	logger.Printf("stopped")
 	return 0
 }
+

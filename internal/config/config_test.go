@@ -138,10 +138,25 @@ func TestParseRejectsInvalidMilterConfig(t *testing.T) {
 		`{"milter":{"max_message_bytes":-1}}`,
 		`{"milter":{"max_connections":-1}}`,
 		`{"milter":{"unknown":1}}`,
+		`{"milter":{"recipient_policies":[{"match":"","mode":"shadow"}]}}`,
+		`{"milter":{"recipient_policies":[{"match":"*@example.com","mode":"bogus"}]}}`,
 	} {
 		if _, err := Parse([]byte(raw)); err == nil {
 			t.Fatalf("Parse(%s) accepted invalid milter config", raw)
 		}
+	}
+}
+
+func TestParseRecipientPolicies(t *testing.T) {
+	cfg, err := Parse([]byte(`{"milter":{"recipient_policies":[{"match":"*@example.com","mode":"enforce"},{"match":"admin@example.com","mode":"skip"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Milter.RecipientPolicies) != 2 {
+		t.Fatalf("recipient_policies = %+v", cfg.Milter.RecipientPolicies)
+	}
+	if cfg.Milter.RecipientPolicies[0].Match != "*@example.com" || cfg.Milter.RecipientPolicies[0].Mode != "enforce" {
+		t.Fatalf("first policy = %+v", cfg.Milter.RecipientPolicies[0])
 	}
 }
 

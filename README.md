@@ -90,6 +90,11 @@ override the matching `milter` fields. Defaults are
 `/var/spool/postfix/mimefence/mimefence.sock`, `shadow`, `30s`,
 `67108864` bytes (64 MiB) and `64` connections. `--mode` accepts `shadow`,
 `enforce` or `quarantine`. The classifier flags match `mimefence scan`.
+- Per-recipient policy: `milter.recipient_policies` is an ordered JSON array of
+  `{ "match": "...", "mode": "..." }` rules. `match` can be an exact address,
+  `@domain`, `*@domain`, or `*`. The first match wins for a recipient; across
+  recipients the most restrictive mode wins. Mode `skip` means do not scan that
+  recipient. If all recipients resolve to `skip`, the message is not scanned.
 
 Behavior:
 

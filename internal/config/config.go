@@ -21,14 +21,21 @@ type Config struct {
 	Milter     MilterConfig     `json:"milter"`
 }
 
+// RecipientPolicy maps a recipient pattern to a mode.
+type RecipientPolicy struct {
+	Match string `json:"match"`
+	Mode  string `json:"mode"`
+}
+
 // MilterConfig configures the Postfix Milter adapter. Mode is shadow or enforce.
 // ScanTimeout is a duration string that bounds one whole scan.
 type MilterConfig struct {
-	Socket          string `json:"socket"`
-	Mode            string `json:"mode"`
-	ScanTimeout     string `json:"scan_timeout"`
-	MaxMessageBytes int    `json:"max_message_bytes"`
-	MaxConnections  int    `json:"max_connections"`
+	Socket           string            `json:"socket"`
+	Mode             string            `json:"mode"`
+	RecipientPolicies []RecipientPolicy `json:"recipient_policies"`
+	ScanTimeout      string            `json:"scan_timeout"`
+	MaxMessageBytes  int               `json:"max_message_bytes"`
+	MaxConnections   int               `json:"max_connections"`
 }
 
 // ClassifierConfig configures the optional classifier backend, limits and
@@ -127,6 +134,14 @@ func Parse(data []byte) (Config, error) {
 	}
 	if !policy.ValidMode(cfg.Milter.Mode) {
 		return Config{}, fmt.Errorf("milter mode must be shadow, enforce or quarantine, got %q", cfg.Milter.Mode)
+	}
+	for i, rp := range cfg.Milter.RecipientPolicies {
+		if strings.TrimSpace(rp.Match) == "" {
+			return Config{}, fmt.Errorf("milter recipient_policies[%d].match must not be empty", i)
+		}
+		if !policy.ValidRecipientMode(rp.Mode) {
+			return Config{}, fmt.Errorf("milter recipient_policies[%d].mode for %q must be skip, shadow, enforce or quarantine, got %q", i, rp.Match, rp.Mode)
+		}
 	}
 	if strings.TrimSpace(cfg.Milter.Socket) == "" {
 		return Config{}, errors.New("milter socket must not be empty")
