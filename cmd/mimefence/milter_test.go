@@ -31,6 +31,7 @@ func TestMilterCommandValidation(t *testing.T) {
 		{"negative max message bytes", []string{"milter", "--max-message-bytes", "-1"}, "--max-message-bytes"},
 		{"negative max connections", []string{"milter", "--max-connections", "-1"}, "--max-connections"},
 		{"unknown backend", []string{"milter", "--classifier", "bogus"}, "unknown classifier backend"},
+		{"onnx unavailable at startup", []string{"milter", "--classifier", "onnx"}, "classifier: onnx backend cannot load"},
 		{"negative threads", []string{"milter", "--threads", "-1"}, "--threads"},
 	}
 	for _, tc := range tests {

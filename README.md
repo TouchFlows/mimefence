@@ -93,6 +93,7 @@ override the matching `milter` fields. Defaults are
 
 Behavior:
 
+- `mimefence milter` exits at startup when the configured ONNX classifier cannot load. It prints the clear error `mimefence: classifier: onnx backend cannot load: <cause>` and returns exit code 2. This makes a broken classifier config visible before Postfix depends on the service. The `mimefence scan` command keeps the unavailable fallback and does not exit.
 - Only external inbound mail is scanned. That means the trusted Postfix
   port-25 service (`{daemon_port}` is `25`) without SASL authentication
   (`{auth_authen}` is empty). The `From:` domain and message headers are never
@@ -149,6 +150,9 @@ Install notes:
   `/var/lib` or `/usr/local`, not under a home directory.
 - A host smoke-check script is included at `docs/smoke-signed-mail.sh` for the
   signed-mail path.
+- `docs/install-onnx-host.sh` installs ONNX Runtime 1.30.0 and the
+  Fortress-XS model files on the mail host. Run it as root after the binary is
+  installed. It fails if the classifier cannot load.
 
 Clean-host install, run as root on the mail host after Postfix is installed:
 

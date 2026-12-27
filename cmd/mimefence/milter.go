@@ -56,7 +56,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mimefence: milter mode must be shadow, enforce or quarantine, got %q\n", cfg.Milter.Mode)
 		return 2
 	}
-	opts, closer, err := resolveScanner(cfg, fs, scanF)
+	opts, closer, err := resolveScanner(cfg, fs, scanF, true)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
 		return 2

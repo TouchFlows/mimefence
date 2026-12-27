@@ -43,7 +43,8 @@ func loadConfig(path string) (config.Config, error) {
 	return cfg, nil
 }
 
-func resolveScanner(cfg config.Config, fs *flag.FlagSet, f *scanFlags) (inspect.Options, io.Closer, error) {
+func resolveScanner(cfg config.Config, fs *flag.FlagSet, f *scanFlags, strict ...bool) (inspect.Options, io.Closer, error) {
+	requireClassifier := len(strict) > 0 && strict[0]
 	set := make(map[string]bool)
 	fs.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
 
@@ -87,7 +88,7 @@ func resolveScanner(cfg config.Config, fs *flag.FlagSet, f *scanFlags) (inspect.
 		threads = *f.threads
 	}
 
-	cl, closer, err := newClassifier(backend, model, tokenizer, threads, timeout, totalTimeout)
+	cl, closer, err := newClassifier(backend, model, tokenizer, threads, timeout, totalTimeout, requireClassifier)
 	if err != nil {
 		return inspect.Options{}, nil, err
 	}
