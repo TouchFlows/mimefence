@@ -14,13 +14,13 @@ const (
 	// only. It never changes delivery. It is the only Phase 3 mode.
 	ModeShadow = "shadow"
 
-    // ModeEnforce rejects suspicious messages while letting clean/unavailable continue.
+	// ModeEnforce rejects suspicious messages while letting clean/unavailable continue.
 	ModeEnforce = "enforce"
 
-    // ModeQuarantine temporarily rejects suspicious mail (tempfail) so the MTA can retry delivery.
+	// ModeQuarantine temporarily rejects suspicious mail (tempfail) so the MTA can retry delivery.
 	ModeQuarantine = "quarantine"
 
-    // DefaultMilterMaxMessageBytes is the default buffered-message limit.
+	// DefaultMilterMaxMessageBytes is the default buffered-message limit.
 	DefaultMilterMaxMessageBytes = 64 << 20
 	// DefaultMilterMaxConnections is the default active-connection limit.
 	DefaultMilterMaxConnections = 64
