@@ -1,0 +1,11 @@
+{
+  "classifier": {
+    "backend": "onnx",
+    "model": "models/fortress-xs/model.int8.onnx",
+    "tokenizer": "models/fortress-xs/tokenizer.json",
+    "thresholds": {
+      "attack": 2.7634,
+      "harmful": 1.1479
+    }
+  }
+}

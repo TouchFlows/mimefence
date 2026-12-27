@@ -55,11 +55,11 @@ type Finding struct {
 
 // ClassifierSummary reports the optional classifier state for one scan.
 type ClassifierSummary struct {
-	Status   string   `json:"status"`
-	Backend  string   `json:"backend,omitempty"`
-	Reason   string   `json:"reason,omitempty"`
-	RawScore *float64 `json:"raw_score,omitempty"`
-	Chunks   int      `json:"chunks,omitempty"`
+	Status  string             `json:"status"`
+	Backend string             `json:"backend,omitempty"`
+	Reason  string             `json:"reason,omitempty"`
+	Scores  map[string]float64 `json:"scores,omitempty"`
+	Chunks  int                `json:"chunks,omitempty"`
 }
 
 // Verdict is the structured result for one message.

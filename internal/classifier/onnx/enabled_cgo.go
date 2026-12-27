@@ -92,7 +92,7 @@ static void mf_close(mf_session* s) {
   mf_session_free(s);
 }
 
-static char* mf_read_score(mf_session* s, OrtValue* output, int output_index, float* out_score) {
+static char* mf_read_scores(mf_session* s, OrtValue* output, float out_scores[2]) {
   OrtTensorTypeAndShapeInfo* info = NULL;
   OrtStatus* st = s->api->GetTensorTypeAndShape(output, &info);
   char* err = mf_take_status(s->api, st);
@@ -130,8 +130,8 @@ static char* mf_read_score(mf_session* s, OrtValue* output, int output_index, fl
   }
   s->api->ReleaseTensorTypeAndShapeInfo(info);
   if (err) return err;
-  if (output_index < 0 || (int64_t)output_index >= count) {
-    return mf_strdup("ONNX output index out of range");
+  if (count < 2) {
+    return mf_strdup("ONNX output must contain attack and harmful scores");
   }
 
   void* data = NULL;
@@ -141,31 +141,32 @@ static char* mf_read_score(mf_session* s, OrtValue* output, int output_index, fl
   if (!data) return mf_strdup("ONNX output has no data");
 
   if (elem_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
-    *out_score = ((float*)data)[output_index];
+    out_scores[0] = ((float*)data)[0];
+    out_scores[1] = ((float*)data)[1];
   } else if (elem_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE) {
-    *out_score = (float)((double*)data)[output_index];
+    out_scores[0] = (float)((double*)data)[0];
+    out_scores[1] = (float)((double*)data)[1];
   } else {
     return mf_strdup("ONNX output must be float or double");
   }
   return NULL;
 }
 
-static char* mf_run_one(mf_session* s, const char* output_name, int output_index,
-                        const char* const* input_names, const OrtValue* const* inputs,
-                        size_t input_count, float* out_score) {
+static char* mf_run(mf_session* s, const OrtValue* const* inputs, float out_scores[2]) {
+  const char* input_names[2] = {"input_ids", "attention_mask"};
+  const char* output_name = "logits";
   OrtValue* output = NULL;
-  OrtStatus* st = s->api->Run(s->session, NULL, input_names, inputs, input_count,
+  OrtStatus* st = s->api->Run(s->session, NULL, input_names, inputs, 2,
                               &output_name, 1, &output);
   char* err = mf_take_status(s->api, st);
   if (err) return err;
-  err = mf_read_score(s, output, output_index, out_score);
+  err = mf_read_scores(s, output, out_scores);
   if (output) s->api->ReleaseValue(output);
   return err;
 }
 
-static char* mf_score_tokens(mf_session* s, int output_index,
-                             const int64_t* ids, const int64_t* mask, size_t n,
-                             float* out_score) {
+static char* mf_score_tokens(mf_session* s, const int64_t* ids, const int64_t* mask,
+                             size_t n, float out_scores[2]) {
   if (n == 0) return mf_strdup("no tokens");
   int64_t shape[2] = {1, (int64_t)n};
   size_t bytes = n * sizeof(int64_t);
@@ -179,10 +180,8 @@ static char* mf_score_tokens(mf_session* s, int output_index,
       s->mem_info, (void*)mask, bytes, shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &mask_val);
   err = mf_take_status(s->api, st);
   if (!err) {
-    const char* names[2] = {"input_ids", "attention_mask"};
     const OrtValue* inputs[2] = {ids_val, mask_val};
-    const char* output_name = "logits";
-    err = mf_run_one(s, output_name, output_index, names, inputs, 2, out_score);
+    err = mf_run(s, inputs, out_scores);
   }
   if (ids_val) s->api->ReleaseValue(ids_val);
   if (mask_val) s->api->ReleaseValue(mask_val);
@@ -204,10 +203,9 @@ import (
 )
 
 type scorer struct {
-	mu          sync.RWMutex
-	session     *C.mf_session
-	tokenizer   *Tokenizer
-	outputIndex int
+	mu        sync.RWMutex
+	session   *C.mf_session
+	tokenizer *Tokenizer
 }
 
 func open(cfg Config) (classifier.Scorer, error) {
@@ -239,11 +237,7 @@ func open(cfg Config) (classifier.Scorer, error) {
 	if session == nil {
 		return nil, fmt.Errorf("%w: ONNX Runtime returned no session", classifier.ErrUnavailable)
 	}
-	return &scorer{
-		session:     session,
-		tokenizer:   tok,
-		outputIndex: cfg.OutputIndex,
-	}, nil
+	return &scorer{session: session, tokenizer: tok}, nil
 }
 
 func (s *scorer) Name() string { return "onnx" }
@@ -261,16 +255,16 @@ func (s *scorer) Close() error {
 
 // Score tokenizes one chunk and runs the model. ONNX Runtime Run is synchronous,
 // so context cancellation is checked before and after the model call.
-func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (float64, error) {
+func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (classifier.Scores, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return nil, err
 	}
 	ids, err := s.tokenizer.Encode(chunk.Text)
 	if err != nil {
-		return 0, fmt.Errorf("tokenize: %w", err)
+		return nil, fmt.Errorf("tokenize: %w", err)
 	}
 	if len(ids) == 0 {
-		return 0, errors.New("tokenizer returned no tokens")
+		return nil, errors.New("tokenizer returned no tokens")
 	}
 	mask := make([]int64, len(ids))
 	for i := range mask {
@@ -280,18 +274,21 @@ func (s *scorer) Score(ctx context.Context, chunk classifier.Chunk) (float64, er
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.session == nil {
-		return 0, errors.New("ONNX session is closed")
+		return nil, errors.New("ONNX session is closed")
 	}
-	var score C.float
-	cErr := C.mf_score_tokens(s.session, C.int(s.outputIndex),
+	var scores [2]C.float
+	cErr := C.mf_score_tokens(s.session,
 		(*C.int64_t)(unsafe.Pointer(&ids[0])), (*C.int64_t)(unsafe.Pointer(&mask[0])),
-		C.size_t(len(ids)), &score)
+		C.size_t(len(ids)), &scores[0])
 	if cErr != nil {
 		defer C.free(unsafe.Pointer(cErr))
-		return 0, errors.New(C.GoString(cErr))
+		return nil, errors.New(C.GoString(cErr))
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return float64(score), nil
+	return classifier.Scores{
+		classifier.OutputAttack:  float64(scores[0]),
+		classifier.OutputHarmful: float64(scores[1]),
+	}, nil
 }

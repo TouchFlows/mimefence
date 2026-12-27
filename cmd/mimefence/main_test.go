@@ -136,6 +136,36 @@ func TestCLIUnavailableClassifierFallback(t *testing.T) {
 	}
 }
 
+func TestCLIConfigLoading(t *testing.T) {
+	bin := buildCLI(t)
+	benign := filepath.Join("..", "..", "testdata", "benign", "plain.eml")
+	dir := t.TempDir()
+
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runCLI(t, bin, "scan", "--config", bad, benign)
+	if code != 2 || !strings.Contains(stderr, "config") {
+		t.Fatalf("bad config: exit = %d, stderr = %q", code, stderr)
+	}
+
+	missing := filepath.Join(dir, "missing.json")
+	code, _, stderr = runCLI(t, bin, "scan", "--config", missing, benign)
+	if code != 2 || !strings.Contains(stderr, "config") {
+		t.Fatalf("missing config: exit = %d, stderr = %q", code, stderr)
+	}
+
+	cfgPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"classifier":{"backend":"bogus"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr = runCLI(t, bin, "scan", "--config", cfgPath, benign)
+	if code != 2 || !strings.Contains(stderr, "unknown classifier backend") {
+		t.Fatalf("config backend: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
 func TestCLIEntryPoint(t *testing.T) {
 	bin := buildCLI(t)
 	benign := filepath.Join("..", "..", "testdata", "benign", "plain.eml")

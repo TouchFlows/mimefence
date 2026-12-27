@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 )
@@ -19,9 +20,24 @@ const (
 	DefaultWorkers      = 2
 	DefaultQueueSize    = 8
 	DefaultTimeout      = 2 * time.Second
-	// DefaultThreshold applies to a raw model score, not a probability.
-	DefaultThreshold = 0.5
+
+	OutputAttack  = "attack"
+	OutputHarmful = "harmful"
+
+	// Fortress-XS v1 thresholds at 1% false positives. These are raw
+	// log-odds scores, not probabilities.
+	DefaultAttackThreshold  = 2.7634
+	DefaultHarmfulThreshold = 1.1479
 )
+
+// DefaultThresholds returns the Fortress-XS v1 calibrated threshold for each
+// output. Callers get a fresh map.
+func DefaultThresholds() map[string]float64 {
+	return map[string]float64{
+		OutputAttack:  DefaultAttackThreshold,
+		OutputHarmful: DefaultHarmfulThreshold,
+	}
+}
 
 // Chunk is one slice of classifier input. Start and End are rune offsets into
 // the original text; End is exclusive.
@@ -31,18 +47,27 @@ type Chunk struct {
 	End   int
 }
 
-// Result is the highest-score chunk from one classifier run.
+// Scores maps an output name to a raw model score. Raw scores are not
+// probabilities.
+type Scores map[string]float64
+
+// OutputResult is the highest-score chunk for one output.
+type OutputResult struct {
+	Name  string
+	Score float64
+	Chunk Chunk
+}
+
+// Result is the highest-score chunk for each classifier output.
 type Result struct {
-	// Score is a raw model score, not a probability.
-	Score  float64
-	Chunk  Chunk
-	Chunks int
+	Outputs []OutputResult
+	Chunks  int
 }
 
 // Scorer scores one chunk. Raw scores are not probabilities.
 type Scorer interface {
 	Name() string
-	Score(ctx context.Context, chunk Chunk) (float64, error)
+	Score(ctx context.Context, chunk Chunk) (Scores, error)
 }
 
 // Classifier scores a whole text. The deterministic core depends on this
@@ -52,14 +77,13 @@ type Classifier interface {
 	Classify(ctx context.Context, text string) (Result, error)
 }
 
-// Options controls chunking, bounded concurrency, timeout and score threshold.
+// Options controls chunking, bounded concurrency and timeout.
 type Options struct {
 	ChunkRunes   int
 	OverlapRunes int
 	Workers      int
 	QueueSize    int
 	Timeout      time.Duration
-	Threshold    float64
 }
 
 // DefaultOptions returns the default runner limits.
@@ -70,7 +94,6 @@ func DefaultOptions() Options {
 		Workers:      DefaultWorkers,
 		QueueSize:    DefaultQueueSize,
 		Timeout:      DefaultTimeout,
-		Threshold:    DefaultThreshold,
 	}
 }
 
@@ -87,14 +110,14 @@ func (u UnavailableScorer) Name() string {
 	return u.Backend
 }
 
-func (u UnavailableScorer) Score(context.Context, Chunk) (float64, error) {
+func (u UnavailableScorer) Score(context.Context, Chunk) (Scores, error) {
 	if u.Err == nil {
-		return 0, ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	if errors.Is(u.Err, ErrUnavailable) {
-		return 0, u.Err
+		return nil, u.Err
 	}
-	return 0, fmt.Errorf("%w: %v", ErrUnavailable, u.Err)
+	return nil, fmt.Errorf("%w: %v", ErrUnavailable, u.Err)
 }
 
 // Runner adds chunking with overlap and offset mapping, bounded queue and
@@ -136,13 +159,13 @@ func (r *Runner) Name() string {
 }
 
 type scoredChunk struct {
-	chunk Chunk
-	score float64
-	err   error
+	chunk  Chunk
+	scores Scores
+	err    error
 }
 
 // Classify splits text into overlapping chunks, scores them with bounded
-// concurrency and returns the highest raw score and its source chunk.
+// concurrency and returns the highest raw score and source chunk per output.
 func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 	if r == nil || r.scorer == nil {
 		return Result{}, ErrUnavailable
@@ -170,7 +193,7 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 					return
 				}
 				callCtx, cancelCall := context.WithTimeout(workerCtx, r.opts.Timeout)
-				score, err := r.scorer.Score(callCtx, chunk)
+				scores, err := r.scorer.Score(callCtx, chunk)
 				cancelCall()
 				if err != nil {
 					if !errors.Is(err, ErrUnavailable) {
@@ -178,7 +201,7 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 					}
 					cancel()
 				}
-				out <- scoredChunk{chunk: chunk, score: score, err: err}
+				out <- scoredChunk{chunk: chunk, scores: scores, err: err}
 			}
 		}()
 	}
@@ -201,7 +224,7 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 
 	result := Result{Chunks: len(chunks)}
 	count := 0
-	haveBest := false
+	best := make(map[string]OutputResult)
 	var firstErr error
 	for s := range out {
 		count++
@@ -211,10 +234,10 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 			}
 			continue
 		}
-		if !haveBest || s.score > result.Score {
-			result.Score = s.score
-			result.Chunk = s.chunk
-			haveBest = true
+		for name, score := range s.scores {
+			if cur, ok := best[name]; !ok || score > cur.Score {
+				best[name] = OutputResult{Name: name, Score: score, Chunk: s.chunk}
+			}
 		}
 	}
 	if firstErr != nil {
@@ -225,6 +248,14 @@ func (r *Runner) Classify(ctx context.Context, text string) (Result, error) {
 	}
 	if count != len(chunks) {
 		return Result{}, workerCtx.Err()
+	}
+	names := make([]string, 0, len(best))
+	for name := range best {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		result.Outputs = append(result.Outputs, best[name])
 	}
 	return result, nil
 }

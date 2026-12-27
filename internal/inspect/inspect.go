@@ -13,10 +13,11 @@ import (
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
-// Options controls the optional classifier step.
+// Options controls the optional classifier step. Thresholds maps each output
+// name to its raw score threshold; missing outputs use Fortress defaults.
 type Options struct {
 	Classifier classifier.Classifier
-	Threshold  float64
+	Thresholds map[string]float64
 }
 
 // Scan inspects a parsed message with deterministic checks only.
@@ -40,10 +41,6 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 	if opts.Classifier == nil {
 		return v
 	}
-	threshold := opts.Threshold
-	if threshold <= 0 {
-		threshold = classifier.DefaultThreshold
-	}
 	res, err := opts.Classifier.Classify(ctx, ex.ClassifierInput)
 	if err != nil {
 		v.Classifier = &verdict.ClassifierSummary{
@@ -56,25 +53,46 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 		}
 		return v
 	}
-	score := res.Score
-	v.Classifier = &verdict.ClassifierSummary{
-		Status:   "ok",
-		Backend:  opts.Classifier.Name(),
-		RawScore: &score,
-		Chunks:   res.Chunks,
+	thresholds := classifier.DefaultThresholds()
+	for name, value := range opts.Thresholds {
+		thresholds[name] = value
 	}
-	if res.Score >= threshold {
+	scores := make(map[string]float64, len(res.Outputs))
+	for _, out := range res.Outputs {
+		scores[out.Name] = out.Score
+		threshold, haveThreshold := thresholds[out.Name]
+		ruleID, title, known := classifierFinding(out.Name)
+		if !known || !haveThreshold || out.Score < threshold {
+			continue
+		}
 		v.Findings = append(v.Findings, verdict.Finding{
-			RuleID:   "CLF-001",
+			RuleID:   ruleID,
 			Category: verdict.CategoryClassifier,
 			Severity: verdict.SeverityMedium,
-			Title:    "Classifier flagged instruction-like content",
-			Evidence: fmt.Sprintf("raw score %.3f at or above raw threshold %.3f (not a probability); chunk %d-%d", res.Score, threshold, res.Chunk.Start, res.Chunk.End),
+			Title:    title,
+			Evidence: fmt.Sprintf("%s raw score %.3f at or above raw threshold %.3f (not a probability); chunk %d-%d", out.Name, out.Score, threshold, out.Chunk.Start, out.Chunk.End),
 			Location: verdict.Location{Part: "classifier"},
 		})
 		v.Status = verdict.StatusSuspicious
 	}
+	v.Classifier = &verdict.ClassifierSummary{
+		Status:  "ok",
+		Backend: opts.Classifier.Name(),
+		Scores:  scores,
+		Chunks:  res.Chunks,
+	}
 	return v
+}
+
+func classifierFinding(name string) (ruleID, title string, ok bool) {
+	switch name {
+	case classifier.OutputAttack:
+		return "CLF-001", "Classifier flagged instruction-like content", true
+	case classifier.OutputHarmful:
+		return "CLF-002", "Classifier flagged harmful content", true
+	default:
+		return "", "", false
+	}
 }
 
 func findingsFor(m *message.Message, ex message.Extraction) []verdict.Finding {

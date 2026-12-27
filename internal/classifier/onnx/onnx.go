@@ -12,9 +12,6 @@ type Config struct {
 	Threads       int
 	// MaxTokens includes the special tokens; default 512.
 	MaxTokens int
-	// OutputIndex selects the logit column; default 0 (attack). Output 1 is
-	// harmful for Fortress.
-	OutputIndex int
 }
 
 // Open returns the optional scorer, or an error wrapping

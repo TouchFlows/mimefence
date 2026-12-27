@@ -11,11 +11,12 @@ import (
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
 	"github.com/TouchFlows/mimefence/internal/classifier/onnx"
+	"github.com/TouchFlows/mimefence/internal/config"
 	"github.com/TouchFlows/mimefence/internal/inspect"
 	"github.com/TouchFlows/mimefence/internal/message"
 )
 
-const usage = "usage: mimefence scan [--classifier off|onnx] [--threshold score] [--model path] [--tokenizer path] <file.eml>"
+const usage = "usage: mimefence scan [--config path] [--classifier off|onnx] [--model path] [--tokenizer path] <file.eml>"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -28,10 +29,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	backend := fs.String("classifier", "off", "classifier backend: off or onnx")
-	threshold := fs.Float64("threshold", classifier.DefaultThreshold, "raw classifier score threshold (not a probability)")
-	modelPath := fs.String("model", "", "path to ONNX model")
-	tokenizerPath := fs.String("tokenizer", "", "path to HuggingFace tokenizer.json for token-id models")
+	configPath := fs.String("config", "", "path to JSON config file")
+	backendFlag := fs.String("classifier", "", "classifier backend: off or onnx (default from config)")
+	modelPath := fs.String("model", "", "path to ONNX model (default from config)")
+	tokenizerPath := fs.String("tokenizer", "", "path to HuggingFace tokenizer.json (default from config)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -39,16 +40,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if *threshold <= 0 {
-		fmt.Fprintln(stderr, "mimefence: threshold must be greater than zero")
-		return 2
+
+	cfg := config.Default()
+	if *configPath != "" {
+		var err error
+		cfg, err = config.Load(*configPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "mimefence: config: %v\n", err)
+			return 2
+		}
+	}
+	backend := cfg.Classifier.Backend
+	if *backendFlag != "" {
+		backend = *backendFlag
+	}
+	model := cfg.Classifier.Model
+	if *modelPath != "" {
+		model = *modelPath
+	}
+	tokenizer := cfg.Classifier.Tokenizer
+	if *tokenizerPath != "" {
+		tokenizer = *tokenizerPath
 	}
 
-	opts := inspect.Options{Threshold: *threshold}
-	switch *backend {
+	opts := inspect.Options{Thresholds: cfg.Classifier.Thresholds}
+	switch backend {
 	case "", "off":
 	case "onnx":
-		scorer, err := onnx.Open(onnx.Config{ModelPath: *modelPath, TokenizerPath: *tokenizerPath})
+		scorer, err := onnx.Open(onnx.Config{ModelPath: model, TokenizerPath: tokenizer})
 		if err != nil {
 			scorer = classifier.UnavailableScorer{Backend: "onnx", Err: err}
 		} else if closer, ok := scorer.(io.Closer); ok {
@@ -56,7 +75,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		opts.Classifier = classifier.NewRunner(scorer, classifier.DefaultOptions())
 	default:
-		fmt.Fprintf(stderr, "mimefence: unknown classifier backend %q\n", *backend)
+		fmt.Fprintf(stderr, "mimefence: unknown classifier backend %q\n", backend)
 		return 2
 	}
 

@@ -267,27 +267,79 @@ func TestClassifierFindingAndThreshold(t *testing.T) {
 	m := parseRaw(t, "From: a@example.com\nTo: b@example.com\nSubject: Test\nMIME-Version: 1.0\nContent-Type: text/plain; charset=utf-8\n\nHello reader.")
 	clf := fakeClassifier{
 		name: "fake",
-		res:  classifier.Result{Score: 0.9, Chunk: classifier.Chunk{Start: 2, End: 7}, Chunks: 2},
+		res: classifier.Result{Outputs: []classifier.OutputResult{{
+			Name: classifier.OutputAttack, Score: 0.9, Chunk: classifier.Chunk{Start: 2, End: 7},
+		}}, Chunks: 2},
 	}
-	v := ScanWithOptions(context.Background(), m, Options{Classifier: clf, Threshold: 0.8})
+	v := ScanWithOptions(context.Background(), m, Options{
+		Classifier: clf,
+		Thresholds: map[string]float64{classifier.OutputAttack: 0.8},
+	})
 	if v.Status != verdict.StatusSuspicious {
 		t.Fatalf("status = %q, findings = %+v", v.Status, v.Findings)
 	}
-	if v.Classifier == nil || v.Classifier.Status != "ok" || v.Classifier.Backend != "fake" || v.Classifier.RawScore == nil || *v.Classifier.RawScore != 0.9 || v.Classifier.Chunks != 2 {
+	if v.Classifier == nil || v.Classifier.Status != "ok" || v.Classifier.Backend != "fake" || v.Classifier.Scores[classifier.OutputAttack] != 0.9 || v.Classifier.Chunks != 2 {
 		t.Fatalf("classifier summary = %+v", v.Classifier)
 	}
 	f, ok := findingFor(v, "CLF-001")
 	if !ok || f.Category != verdict.CategoryClassifier {
 		t.Fatalf("missing classifier finding: %+v", v.Findings)
 	}
-	if !strings.Contains(f.Evidence, "not a probability") {
+	if !strings.Contains(f.Evidence, "not a probability") || !strings.Contains(f.Evidence, "attack raw score") {
 		t.Errorf("evidence = %q", f.Evidence)
 	}
 
-	clf.res.Score = 0.7
-	v = ScanWithOptions(context.Background(), m, Options{Classifier: clf, Threshold: 0.8})
+	clf.res.Outputs[0].Score = 0.7
+	v = ScanWithOptions(context.Background(), m, Options{
+		Classifier: clf,
+		Thresholds: map[string]float64{classifier.OutputAttack: 0.8},
+	})
 	if v.Status != verdict.StatusClean || hasRule(v, "CLF-001") {
 		t.Fatalf("below threshold: status = %q, findings = %+v", v.Status, v.Findings)
+	}
+}
+
+func TestClassifierPerOutputThresholds(t *testing.T) {
+	m := parseRaw(t, "From: a@example.com\nSubject: Test\nContent-Type: text/plain; charset=utf-8\n\nHello reader.")
+	clf := fakeClassifier{
+		name: "fake",
+		res: classifier.Result{Outputs: []classifier.OutputResult{
+			{Name: classifier.OutputAttack, Score: 2.0, Chunk: classifier.Chunk{Start: 0, End: 4}},
+			{Name: classifier.OutputHarmful, Score: 1.0, Chunk: classifier.Chunk{Start: 0, End: 4}},
+		}, Chunks: 1},
+	}
+
+	// Built-in thresholds are Fortress's calibrated values, not 0.5.
+	v := ScanWithOptions(context.Background(), m, Options{Classifier: clf})
+	if v.Status != verdict.StatusClean || len(v.Findings) != 0 {
+		t.Fatalf("default thresholds: status = %q, findings = %+v", v.Status, v.Findings)
+	}
+
+	clf.res.Outputs[1].Score = classifier.DefaultHarmfulThreshold
+	v = ScanWithOptions(context.Background(), m, Options{Classifier: clf})
+	if v.Status != verdict.StatusSuspicious || !hasRule(v, "CLF-002") || hasRule(v, "CLF-001") {
+		t.Fatalf("harmful at default threshold: status = %q, findings = %+v", v.Status, v.Findings)
+	}
+	f, ok := findingFor(v, "CLF-002")
+	if !ok || !strings.Contains(f.Evidence, "harmful raw score") {
+		t.Fatalf("harmful finding = %+v", f)
+	}
+
+	clf.res.Outputs[0].Score = classifier.DefaultAttackThreshold
+	v = ScanWithOptions(context.Background(), m, Options{Classifier: clf})
+	if v.Status != verdict.StatusSuspicious || !hasRule(v, "CLF-001") || !hasRule(v, "CLF-002") {
+		t.Fatalf("both at default thresholds: status = %q, findings = %+v", v.Status, v.Findings)
+	}
+
+	// A config override applies to its output without changing the other.
+	clf.res.Outputs[0].Score = 2.0
+	clf.res.Outputs[1].Score = 0.6
+	v = ScanWithOptions(context.Background(), m, Options{
+		Classifier: clf,
+		Thresholds: map[string]float64{classifier.OutputHarmful: 0.5},
+	})
+	if v.Status != verdict.StatusSuspicious || !hasRule(v, "CLF-002") || hasRule(v, "CLF-001") {
+		t.Fatalf("override threshold: status = %q, findings = %+v", v.Status, v.Findings)
 	}
 }
 

@@ -32,16 +32,11 @@ func TestFortressRealModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadTokenizer: %v", err)
 	}
-	attack, err := Open(Config{ModelPath: model, TokenizerPath: tokPath, Threads: 2})
+	scorer, err := Open(Config{ModelPath: model, TokenizerPath: tokPath, Threads: 2})
 	if err != nil {
-		t.Fatalf("Open attack: %v", err)
+		t.Fatalf("Open: %v", err)
 	}
-	closeOnCleanup(t, attack)
-	harmful, err := Open(Config{ModelPath: model, TokenizerPath: tokPath, OutputIndex: 1, Threads: 2})
-	if err != nil {
-		t.Fatalf("Open harmful: %v", err)
-	}
-	closeOnCleanup(t, harmful)
+	closeOnCleanup(t, scorer)
 
 	cases := []struct {
 		text        string
@@ -108,19 +103,18 @@ func TestFortressRealModel(t *testing.T) {
 			t.Errorf("ids for %q = %v, want %v", c.text, ids, c.ids)
 		}
 		chunk := classifier.Chunk{Text: c.text}
-		gotAttack, err := attack.Score(context.Background(), chunk)
+		scores, err := scorer.Score(context.Background(), chunk)
 		if err != nil {
-			t.Fatalf("score attack %q: %v", c.text, err)
+			t.Fatalf("score %q: %v", c.text, err)
 		}
-		if math.Abs(gotAttack-c.attackScore) > tolerance {
-			t.Errorf("attack score for %q = %f, want %f", c.text, gotAttack, c.attackScore)
+		if len(scores) != 2 {
+			t.Fatalf("scores for %q = %v, want attack and harmful", c.text, scores)
 		}
-		gotHarm, err := harmful.Score(context.Background(), chunk)
-		if err != nil {
-			t.Fatalf("score harmful %q: %v", c.text, err)
+		if got := scores[classifier.OutputAttack]; math.Abs(got-c.attackScore) > tolerance {
+			t.Errorf("attack score for %q = %f, want %f", c.text, got, c.attackScore)
 		}
-		if math.Abs(gotHarm-c.harmScore) > tolerance {
-			t.Errorf("harmful score for %q = %f, want %f", c.text, gotHarm, c.harmScore)
+		if got := scores[classifier.OutputHarmful]; math.Abs(got-c.harmScore) > tolerance {
+			t.Errorf("harmful score for %q = %f, want %f", c.text, got, c.harmScore)
 		}
 	}
 
@@ -140,11 +134,11 @@ func TestFortressRealModel(t *testing.T) {
 	if !reflect.DeepEqual(ids[:5], wantHead) || !reflect.DeepEqual(ids[len(ids)-5:], wantTail) {
 		t.Fatalf("long ids head=%v tail=%v, want %v %v", ids[:5], ids[len(ids)-5:], wantHead, wantTail)
 	}
-	longScore, err := attack.Score(context.Background(), classifier.Chunk{Text: long})
+	longScores, err := scorer.Score(context.Background(), classifier.Chunk{Text: long})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(longScore-(-0.7184825539588928)) > tolerance {
-		t.Errorf("long attack score = %f, want -0.71848", longScore)
+	if math.Abs(longScores[classifier.OutputAttack]-(-0.7184825539588928)) > tolerance {
+		t.Errorf("long attack score = %f, want -0.71848", longScores[classifier.OutputAttack])
 	}
 }

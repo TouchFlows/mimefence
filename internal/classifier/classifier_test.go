@@ -10,11 +10,11 @@ import (
 
 type fakeScorer struct {
 	name string
-	fn   func(context.Context, Chunk) (float64, error)
+	fn   func(context.Context, Chunk) (Scores, error)
 }
 
 func (f fakeScorer) Name() string { return f.name }
-func (f fakeScorer) Score(ctx context.Context, chunk Chunk) (float64, error) {
+func (f fakeScorer) Score(ctx context.Context, chunk Chunk) (Scores, error) {
 	return f.fn(ctx, chunk)
 }
 
@@ -46,9 +46,12 @@ func TestChunkText(t *testing.T) {
 	}
 }
 
-func TestRunnerSelectsHighestChunk(t *testing.T) {
-	scorer := fakeScorer{name: "fake", fn: func(_ context.Context, c Chunk) (float64, error) {
-		return float64(c.Start), nil
+func TestRunnerSelectsHighestChunkPerOutput(t *testing.T) {
+	scorer := fakeScorer{name: "fake", fn: func(_ context.Context, c Chunk) (Scores, error) {
+		return Scores{
+			OutputAttack:  float64(c.Start),
+			OutputHarmful: float64(10 - c.Start),
+		}, nil
 	}}
 	r := NewRunner(scorer, Options{ChunkRunes: 2, OverlapRunes: 0, Workers: 2, QueueSize: 2, Timeout: time.Second})
 	if r.Name() != "fake" {
@@ -58,14 +61,21 @@ func TestRunnerSelectsHighestChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Chunks != 5 || res.Score != 8 || res.Chunk.Start != 8 || res.Chunk.End != 10 {
+	if res.Chunks != 5 || len(res.Outputs) != 2 {
 		t.Fatalf("result = %+v", res)
+	}
+	attack, harmful := res.Outputs[0], res.Outputs[1]
+	if attack.Name != OutputAttack || attack.Score != 8 || attack.Chunk.Start != 8 || attack.Chunk.End != 10 {
+		t.Fatalf("attack output = %+v", attack)
+	}
+	if harmful.Name != OutputHarmful || harmful.Score != 10 || harmful.Chunk.Start != 0 || harmful.Chunk.End != 2 {
+		t.Fatalf("harmful output = %+v", harmful)
 	}
 }
 
 func TestRunnerConcurrencyIsBounded(t *testing.T) {
 	var inFlight, maxInFlight atomic.Int32
-	scorer := fakeScorer{name: "slow", fn: func(ctx context.Context, c Chunk) (float64, error) {
+	scorer := fakeScorer{name: "slow", fn: func(ctx context.Context, c Chunk) (Scores, error) {
 		cur := inFlight.Add(1)
 		defer inFlight.Add(-1)
 		for {
@@ -77,9 +87,9 @@ func TestRunnerConcurrencyIsBounded(t *testing.T) {
 		select {
 		case <-time.After(15 * time.Millisecond):
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return float64(c.Start), nil
+		return Scores{OutputAttack: float64(c.Start)}, nil
 	}}
 	r := NewRunner(scorer, Options{ChunkRunes: 2, OverlapRunes: 0, Workers: 2, QueueSize: 2, Timeout: time.Second})
 	if _, err := r.Classify(context.Background(), "abcdefghij"); err != nil {
@@ -91,9 +101,9 @@ func TestRunnerConcurrencyIsBounded(t *testing.T) {
 }
 
 func TestRunnerTimeout(t *testing.T) {
-	scorer := fakeScorer{name: "stuck", fn: func(ctx context.Context, _ Chunk) (float64, error) {
+	scorer := fakeScorer{name: "stuck", fn: func(ctx context.Context, _ Chunk) (Scores, error) {
 		<-ctx.Done()
-		return 0, ctx.Err()
+		return nil, ctx.Err()
 	}}
 	r := NewRunner(scorer, Options{ChunkRunes: 4, OverlapRunes: 0, Workers: 1, QueueSize: 1, Timeout: 20 * time.Millisecond})
 	_, err := r.Classify(context.Background(), "abcdef")
@@ -104,18 +114,18 @@ func TestRunnerTimeout(t *testing.T) {
 
 func TestRunnerScoresEmptyTextOnce(t *testing.T) {
 	called := 0
-	scorer := fakeScorer{name: "fake", fn: func(_ context.Context, c Chunk) (float64, error) {
+	scorer := fakeScorer{name: "fake", fn: func(_ context.Context, c Chunk) (Scores, error) {
 		called++
 		if c.Text != "" || c.Start != 0 || c.End != 0 {
 			t.Errorf("chunk = %+v, want empty 0-0", c)
 		}
-		return -1.5, nil
+		return Scores{OutputAttack: -1.5}, nil
 	}}
 	res, err := NewRunner(scorer, DefaultOptions()).Classify(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if called != 1 || res.Chunks != 1 || res.Score != -1.5 || res.Chunk.Start != 0 || res.Chunk.End != 0 {
+	if called != 1 || res.Chunks != 1 || len(res.Outputs) != 1 || res.Outputs[0].Score != -1.5 || res.Outputs[0].Chunk.Start != 0 || res.Outputs[0].Chunk.End != 0 {
 		t.Fatalf("called=%d result=%+v", called, res)
 	}
 }
