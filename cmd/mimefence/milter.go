@@ -13,14 +13,14 @@ import (
 	"github.com/TouchFlows/mimefence/internal/policy"
 )
 
-const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
+const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
 
 func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("milter", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	scanF := addScanFlags(fs)
 	socketFlag := fs.String("socket", "", "Unix socket path (default from config)")
-	modeFlag := fs.String("mode", "", "milter mode: shadow or enforce (default from config)")
+	modeFlag := fs.String("mode", "", "milter mode: shadow, enforce or quarantine (default from config)")
 	scanTimeoutFlag := fs.Duration("scan-timeout", 0, "whole-scan timeout per message (default from config)")
 	maxMessageFlag := fs.Int("max-message-bytes", 0, "maximum buffered message bytes (0 uses the default from config)")
 	maxConnectionsFlag := fs.Int("max-connections", 0, "maximum concurrent Milter connections (0 uses the default from config)")
@@ -53,7 +53,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		cfg.Milter.Mode = policy.ModeShadow
 	}
 	if !policy.ValidMode(cfg.Milter.Mode) {
-		fmt.Fprintf(stderr, "mimefence: milter mode must be shadow or enforce, got %q\n", cfg.Milter.Mode)
+		fmt.Fprintf(stderr, "mimefence: milter mode must be shadow, enforce or quarantine, got %q\n", cfg.Milter.Mode)
 		return 2
 	}
 	opts, closer, err := resolveScanner(cfg, fs, scanF)

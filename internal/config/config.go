@@ -126,7 +126,7 @@ func Parse(data []byte) (Config, error) {
 		cfg.Milter.Mode = policy.ModeShadow
 	}
 	if !policy.ValidMode(cfg.Milter.Mode) {
-		return Config{}, fmt.Errorf("milter mode must be shadow or enforce, got %q", cfg.Milter.Mode)
+		return Config{}, fmt.Errorf("milter mode must be shadow, enforce or quarantine, got %q", cfg.Milter.Mode)
 	}
 	if strings.TrimSpace(cfg.Milter.Socket) == "" {
 		return Config{}, errors.New("milter socket must not be empty")

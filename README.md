@@ -70,11 +70,12 @@ severity, short evidence excerpt and location.
 ## Milter (Phase 3)
 
 `mimefence milter` serves a Postfix before-queue Milter on a Unix socket. It
-runs in `shadow` (default) or `enforce` mode. Shadow mode adds informational
-`X-MIMEFence-*` headers to scanned mail and never changes delivery. Enforce
-mode does the same, but rejects suspicious mail (Milter reject, 550) while
-still letting clean and unavailable mail through. It never defers or discards
-mail.
+runs in `shadow` (default), `enforce` or `quarantine` mode. Shadow mode adds
+informational `X-MIMEFence-*` headers to scanned mail and never changes
+delivery. Enforce mode does the same, but rejects suspicious mail (Milter
+reject, 550) while still letting clean and unavailable mail through.
+Quarantine mode tempfails suspicious mail (Milter tempfail, 450) so the MTA
+can retry delivery later. It never discards mail.
 
 ```
 mimefence milter [--config path] [--socket path] [--mode shadow]
@@ -87,8 +88,8 @@ mimefence milter [--config path] [--socket path] [--mode shadow]
 `--mode`, `--scan-timeout`, `--max-message-bytes` and `--max-connections`
 override the matching `milter` fields. Defaults are
 `/var/spool/postfix/mimefence/mimefence.sock`, `shadow`, `30s`,
-`67108864` bytes (64 MiB) and `64` connections. `--mode` accepts `shadow`
-or `enforce`. The classifier flags match `mimefence scan`.
+`67108864` bytes (64 MiB) and `64` connections. `--mode` accepts `shadow`,
+`enforce` or `quarantine`. The classifier flags match `mimefence scan`.
 
 Behavior:
 
