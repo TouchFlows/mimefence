@@ -116,14 +116,14 @@ func TestParseRejectsInvalidConfig(t *testing.T) {
 
 func TestMilterConfigDefaultsAndParse(t *testing.T) {
 	cfg := Default()
-	if cfg.Milter.Socket != "/var/spool/postfix/mimefence/mimefence.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "30s" {
+	if cfg.Milter.Socket != "/var/spool/postfix/mimefence/mimefence.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "30s" || cfg.Milter.MaxMessageBytes != 64<<20 || cfg.Milter.MaxConnections != 64 {
 		t.Fatalf("milter defaults = %+v", cfg.Milter)
 	}
-	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s"}}`))
+	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s","max_message_bytes":1024,"max_connections":5}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" {
+	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" || cfg.Milter.MaxMessageBytes != 1024 || cfg.Milter.MaxConnections != 5 {
 		t.Fatalf("milter config = %+v", cfg.Milter)
 	}
 }
@@ -136,6 +136,8 @@ func TestParseRejectsInvalidMilterConfig(t *testing.T) {
 		`{"milter":{"scan_timeout":"soon"}}`,
 		`{"milter":{"scan_timeout":"0s"}}`,
 		`{"milter":{"scan_timeout":"-1s"}}`,
+		`{"milter":{"max_message_bytes":-1}}`,
+		`{"milter":{"max_connections":-1}}`,
 		`{"milter":{"unknown":1}}`,
 	} {
 		if _, err := Parse([]byte(raw)); err == nil {

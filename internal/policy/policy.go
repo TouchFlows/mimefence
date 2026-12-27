@@ -14,6 +14,11 @@ const (
 	// only. It never changes delivery. It is the only Phase 3 mode.
 	ModeShadow = "shadow"
 
+	// DefaultMilterMaxMessageBytes is the default buffered-message limit.
+	DefaultMilterMaxMessageBytes = 64 << 20
+	// DefaultMilterMaxConnections is the default active-connection limit.
+	DefaultMilterMaxConnections = 64
+
 	// HeaderPrefix is the reserved header namespace for MIMEFence results.
 	// Incoming headers with this prefix are never trusted and are stripped
 	// before MIMEFence adds its own.

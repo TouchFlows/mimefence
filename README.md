@@ -76,16 +76,17 @@ mail.
 
 ```
 mimefence milter [--config path] [--socket path] [--mode shadow]
-  [--scan-timeout duration] [--classifier off|onnx] [--model path]
-  [--tokenizer path] [--threads n] [--timeout duration]
-  [--total-timeout duration]
+  [--scan-timeout duration] [--max-message-bytes n] [--max-connections n]
+  [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n]
+  [--timeout duration] [--total-timeout duration]
 ```
 
 `--config` loads both the `classifier` and `milter` sections. `--socket`,
-`--mode` and `--scan-timeout` override `milter.socket`, `milter.mode` and
-`milter.scan_timeout`. Defaults are
-`/var/spool/postfix/mimefence/mimefence.sock`, `shadow` and `30s`. `--mode`
-accepts only `shadow`. The classifier flags match `mimefence scan`.
+`--mode`, `--scan-timeout`, `--max-message-bytes` and `--max-connections`
+override the matching `milter` fields. Defaults are
+`/var/spool/postfix/mimefence/mimefence.sock`, `shadow`, `30s`,
+`67108864` bytes (64 MiB) and `64` connections. `--mode` accepts only
+`shadow`. The classifier flags match `mimefence scan`.
 
 Behavior:
 
@@ -110,6 +111,17 @@ Behavior:
 - If change-header action is not granted and a sender-supplied reserved header
   is present, no result headers are added, so a forged header is not left next
   to a valid result.
+- If a message exceeds `max_message_bytes`, buffering stops at the limit and
+  the scan is skipped. External mail gets `X-MIMEFence-Status: unavailable`
+  and delivery continues.
+- If too many sender-supplied `X-MIMEFence-*` headers arrive to track safely,
+  delivery still continues, but no result headers are added. This keeps
+  untracked forged headers from being mixed with a valid result.
+- If `max_connections` connections are active, a new connection is closed at
+  once. With Postfix `milter_default_action = accept`, delivery continues
+  without MIMEFence headers. An existing connection keeps working.
+- A value of `0` for `max_message_bytes` or `max_connections` means use the
+  default. Negative values are rejected.
 - It never adds, removes or changes `ARC-*` headers, signed headers such as
   `DKIM-Signature`, or body content.
 
@@ -132,6 +144,8 @@ Install notes:
 - `ProtectHome=true` and `ProtectSystem=strict` make `/home`, `/root` and most of
   the filesystem read-only. Keep config and model paths under `/etc`, `/opt`,
   `/var/lib` or `/usr/local`, not under a home directory.
+- A host smoke-check script is included at `docs/smoke-signed-mail.sh` for the
+  signed-mail path.
 
 Clean-host install, run as root on the mail host after Postfix is installed:
 

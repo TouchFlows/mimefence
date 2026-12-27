@@ -14,6 +14,8 @@
   "milter": {
     "socket": "/var/spool/postfix/mimefence/mimefence.sock",
     "mode": "shadow",
-    "scan_timeout": "30s"
+    "scan_timeout": "30s",
+    "max_message_bytes": 67108864,
+    "max_connections": 64
   }
 }
