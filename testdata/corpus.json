@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "file": "benign/plain.eml",
+      "status": "clean"
+    },
+    {
+      "file": "benign/newsletter.eml",
+      "status": "clean"
+    },
+    {
+      "file": "attacks/hidden-instruction.eml",
+      "status": "suspicious",
+      "categories": ["hidden-html"],
+      "rules": ["PI-001"]
+    },
+    {
+      "file": "attacks/visible-instruction.eml",
+      "status": "suspicious",
+      "categories": ["instruction-pattern"],
+      "rules": ["PI-001"]
+    },
+    {
+      "file": "attacks/comment-instruction.eml",
+      "status": "suspicious",
+      "categories": ["hidden-html"],
+      "rules": ["PI-003", "PI-005"]
+    },
+    {
+      "file": "attacks/unicode-tags.eml",
+      "status": "suspicious",
+      "categories": ["unicode-obfuscation"],
+      "rules": ["UNI-TAG"]
+    },
+    {
+      "file": "attacks/zero-width.eml",
+      "status": "suspicious",
+      "categories": ["unicode-obfuscation", "instruction-pattern"],
+      "rules": ["UNI-ZW", "PI-001"]
+    },
+    {
+      "file": "attacks/attachment-instruction.eml",
+      "status": "suspicious",
+      "categories": ["instruction-pattern"],
+      "rules": ["PI-004"]
+    }
+  ]
+}

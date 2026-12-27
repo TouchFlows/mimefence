@@ -1,0 +1,14 @@
+{
+  "classifier": {
+    "backend": "onnx",
+    "model": "models/fortress-xs/model.int8.onnx",
+    "tokenizer": "models/fortress-xs/tokenizer.json",
+    "threads": 2,
+    "timeout": "2s",
+    "total_timeout": "30s",
+    "thresholds": {
+      "attack": 2.7634,
+      "harmful": 1.1479
+    }
+  }
+}

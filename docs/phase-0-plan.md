@@ -19,8 +19,8 @@ phase before the previous one is reviewed.
 
 ## Target
 
-- Mail server: iRedMail on Ubuntu 24.04, 12+ cores, no GPU. **Host not yet
-  named.** Confirm which fleet host runs iRedMail before Phase 0.
+- Mail server: iRedMail on Ubuntu 24.04, 12+ cores, no GPU. Host confirmed:
+  `ns3086` (`mx1.touchflows.com`); see `docs/phase-0-inventory.md`.
 - Unknowns that Phase 0 must settle: Postfix version and `master.cf`
   overrides; Amavis version, ports, policy banks and reinjection path;
   DKIM/ARC verification and signing component; existing Milter configuration
@@ -30,7 +30,7 @@ phase before the previous one is reviewed.
 
 ## Phases
 
-### Phase 0: read-only inventory (next)
+### Phase 0: read-only inventory (done: `docs/phase-0-inventory.md`)
 
 No packages installed, no models downloaded, no Postfix, Amavis, Dovecot or
 iRedMail file edited, no service restarted, no mail flow changed.
@@ -106,6 +106,8 @@ The twelve conditions in section 17 of the handoff.
 
 ## Open questions for Mark
 
-1. Which host runs the iRedMail server for the first deployment?
-2. Where should the local working copy live on pop-mtamis?
-3. Start Phase 0 now, and should it run on that host in this project?
+1. Host: answered — `ns3086`.
+2. Local working copy: answered — `/mnt/projects/touchflows.com/touchflows-mimefence`
+   on pop-mtamis.
+3. Phase 0: answered — read-only inventory completed 27 Dec 2026; see
+   `docs/phase-0-inventory.md`.
