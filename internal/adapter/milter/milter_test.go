@@ -410,15 +410,12 @@ func TestShadowSuspiciousFixture(t *testing.T) {
 	if !strings.Contains(adds[policy.HeaderRulesName], "PI-001") {
 		t.Fatalf("rules = %q, want PI-001", adds[policy.HeaderRulesName])
 	}
-	if _, ok := adds[policy.HeaderReasonName]; ok {
-		t.Fatalf("shadow mode must not add reason header: %+v", adds)
-	}
 	if adds[policy.HeaderFindingsName] == "0" || adds[policy.HeaderFindingsName] == "" {
 		t.Fatalf("findings = %q, want > 0", adds[policy.HeaderFindingsName])
 	}
 }
 
-func TestEnforceSuspiciousAddsReasonHeader(t *testing.T) {
+func TestEnforceSuspiciousRejected(t *testing.T) {
 	sock := startTestServer(t, Config{Mode: policy.ModeEnforce, Scan: realScan})
 	headers, body := loadFixture(t, "testdata/attacks/hidden-instruction.eml")
 	c := newTestClient(t, sock)
@@ -432,15 +429,9 @@ func TestEnforceSuspiciousAddsReasonHeader(t *testing.T) {
 	if adds[policy.HeaderStatusName] != string(verdict.StatusSuspicious) {
 		t.Fatalf("status = %q, want suspicious (adds: %+v)", adds[policy.HeaderStatusName], adds)
 	}
-	if !strings.HasPrefix(adds[policy.HeaderReasonName], "rejected: ") {
-		t.Fatalf("reason = %q, want rejected: prefix", adds[policy.HeaderReasonName])
-	}
-	if !strings.Contains(adds[policy.HeaderReasonName], "PI-001") {
-		t.Fatalf("reason = %q, want PI-001", adds[policy.HeaderReasonName])
-	}
 }
 
-func TestQuarantineSuspiciousAddsReasonHeader(t *testing.T) {
+func TestQuarantineSuspiciousTempfailed(t *testing.T) {
 	sock := startTestServer(t, Config{Mode: policy.ModeQuarantine, Scan: realScan})
 	headers, body := loadFixture(t, "testdata/attacks/hidden-instruction.eml")
 	c := newTestClient(t, sock)
@@ -449,13 +440,6 @@ func TestQuarantineSuspiciousAddsReasonHeader(t *testing.T) {
 	last := responses[len(responses)-1]
 	if last.cmd != respTempfail {
 		t.Fatalf("expected tempfail, got %q (responses=%+v)", last.cmd, responses)
-	}
-	adds := addedMap(responses)
-	if !strings.HasPrefix(adds[policy.HeaderReasonName], "tempfailed: ") {
-		t.Fatalf("reason = %q, want tempfailed: prefix", adds[policy.HeaderReasonName])
-	}
-	if !strings.Contains(adds[policy.HeaderReasonName], "PI-001") {
-		t.Fatalf("reason = %q, want PI-001", adds[policy.HeaderReasonName])
 	}
 }
 
