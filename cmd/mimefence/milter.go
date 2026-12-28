@@ -18,7 +18,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/telemetry"
 )
 
-const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--audit-log path] [--audit-redact-recipients] [--metrics-addr addr] [--block-min-severity medium|high] [--block-rules ids] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
+const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--connection-timeout duration] [--unavailable-action continue|tempfail] [--audit-log path] [--audit-redact-recipients] [--metrics-addr addr] [--block-min-severity medium|high] [--block-rules ids] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
 
 func parseConnectionTimeouts(readRaw, idleRaw, writeRaw string) (time.Duration, time.Duration, time.Duration, error) {
 	readTimeout, err := time.ParseDuration(readRaw)
@@ -54,6 +54,8 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	scanTimeoutFlag := fs.Duration("scan-timeout", 0, "whole-scan timeout per message (default from config)")
 	maxMessageFlag := fs.Int("max-message-bytes", 0, "maximum buffered message bytes (0 uses the default from config)")
 	maxConnectionsFlag := fs.Int("max-connections", 0, "maximum concurrent Milter connections (0 uses the default from config)")
+	connectionTimeoutFlag := fs.Duration("connection-timeout", 0, "idle read/write timeout for a Milter connection (default from config)")
+	unavailableActionFlag := fs.String("unavailable-action", "", "action when a scan is unavailable: continue or tempfail (default from config)")
 	auditLogFlag := fs.String("audit-log", "", "path to audit log file (JSON lines; empty disables)")
 	metricsAddrFlag := fs.String("metrics-addr", "", "HTTP listen address for /metrics (e.g. 127.0.0.1:9090; empty disables)")
 	auditRedactFlag := fs.Bool("audit-redact-recipients", false, "hide recipient local parts in the audit log")
@@ -96,9 +98,8 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
 		return 2
 	}
-	if closer != nil {
-		defer func() { _ = closer.Close() }()
-	}
+	scans := newReloadableScanner(milter.Scanner(opts), closer)
+	defer func() { _ = scans.Close() }()
 	scanTimeout, err := time.ParseDuration(cfg.Milter.ScanTimeout)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: config: milter scan_timeout: %v\n", err)
@@ -118,6 +119,36 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	readTimeout, idleTimeout, writeTimeout, err := parseConnectionTimeouts(cfg.Milter.ReadTimeout, cfg.Milter.IdleTimeout, cfg.Milter.WriteTimeout)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: config: %v\n", err)
+		return 2
+	}
+	if set["unavailable-action"] {
+		if *unavailableActionFlag != policy.UnavailableContinue && *unavailableActionFlag != policy.UnavailableTempfail {
+			fmt.Fprintf(stderr, "mimefence: --unavailable-action must be continue or tempfail, got %q\n", *unavailableActionFlag)
+			return 2
+		}
+		cfg.Milter.UnavailableAction = *unavailableActionFlag
+	}
+	if cfg.Milter.UnavailableAction == "" {
+		cfg.Milter.UnavailableAction = policy.UnavailableContinue
+	}
+	if !policy.ValidUnavailableAction(cfg.Milter.UnavailableAction) {
+		fmt.Fprintf(stderr, "mimefence: config: milter unavailable_action must be continue or tempfail, got %q\n", cfg.Milter.UnavailableAction)
+		return 2
+	}
+	connectionTimeout, err := time.ParseDuration(cfg.Milter.ConnectionTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "mimefence: config: milter connection_timeout: %v\n", err)
+		return 2
+	}
+	if set["connection-timeout"] {
+		if *connectionTimeoutFlag <= 0 {
+			fmt.Fprintf(stderr, "mimefence: --connection-timeout must be > 0, got %s\n", *connectionTimeoutFlag)
+			return 2
+		}
+		connectionTimeout = *connectionTimeoutFlag
+	}
+	if connectionTimeout <= 0 {
+		fmt.Fprintf(stderr, "mimefence: config: milter connection_timeout must be > 0, got %s\n", cfg.Milter.ConnectionTimeout)
 		return 2
 	}
 	if set["max-message-bytes"] {
@@ -205,15 +236,17 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 			}
 			return out
 		}(),
-		ScanTimeout:      scanTimeout,
-		ReadTimeout:      readTimeout,
-		IdleTimeout:      idleTimeout,
-		WriteTimeout:     writeTimeout,
-		MaxMessageBytes:  cfg.Milter.MaxMessageBytes,
-		MaxConnections:   cfg.Milter.MaxConnections,
-		BlockMinSeverity: cfg.Milter.BlockMinSeverity,
-		BlockRules:       cfg.Milter.BlockRules,
-		Scan:             milter.Scanner(opts),
+		ScanTimeout:       scanTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
+		WriteTimeout:      writeTimeout,
+		MaxMessageBytes:   cfg.Milter.MaxMessageBytes,
+		MaxConnections:    cfg.Milter.MaxConnections,
+		ConnectionTimeout: connectionTimeout,
+		UnavailableAction: cfg.Milter.UnavailableAction,
+		BlockMinSeverity:  cfg.Milter.BlockMinSeverity,
+		BlockRules:        cfg.Milter.BlockRules,
+		Scan:              scans.Scan,
 		Ready: func() {
 			if err := sdNotify("READY=1"); err != nil {
 				logger.Printf("systemd notify: %v", err)
@@ -227,16 +260,19 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		return 2
 	}
 
-	// SIGHUP reopens the audit log (for rotation) and reloads the settings
-	// that can change without dropping the socket or the classifier.
+	// SIGHUP reopens the audit log (for rotation), reloads Milter settings and
+	// rebuilds the classifier so a changed model, tokenizer, thresholds or
+	// timeout takes effect without dropping the socket.
 	current := cfg
-	reloadConfig := func() (milter.Config, error) {
+	reload := func() {
 		if strings.TrimSpace(*scanF.configPath) == "" {
-			return milter.Config{}, fmt.Errorf("--config is not set")
+			logger.Printf("reload config: --config is not set")
+			return
 		}
 		fresh, err := loadConfig(*scanF.configPath)
 		if err != nil {
-			return milter.Config{}, err
+			logger.Printf("reload config: %v", err)
+			return
 		}
 		next := current
 		if !set["mode"] {
@@ -254,6 +290,12 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		if !set["max-connections"] {
 			next.Milter.MaxConnections = fresh.Milter.MaxConnections
 		}
+		if !set["connection-timeout"] {
+			next.Milter.ConnectionTimeout = fresh.Milter.ConnectionTimeout
+		}
+		if !set["unavailable-action"] {
+			next.Milter.UnavailableAction = fresh.Milter.UnavailableAction
+		}
 		if !set["block-min-severity"] {
 			next.Milter.BlockMinSeverity = fresh.Milter.BlockMinSeverity
 		}
@@ -263,28 +305,44 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		next.Milter.RecipientPolicies = fresh.Milter.RecipientPolicies
 		timeout, err := time.ParseDuration(next.Milter.ScanTimeout)
 		if err != nil || timeout <= 0 {
-			return milter.Config{}, fmt.Errorf("milter scan_timeout must be > 0, got %q", next.Milter.ScanTimeout)
+			logger.Printf("reload config: milter scan_timeout must be > 0, got %q", next.Milter.ScanTimeout)
+		} else if readTimeout, idleTimeout, writeTimeout, err := parseConnectionTimeouts(next.Milter.ReadTimeout, next.Milter.IdleTimeout, next.Milter.WriteTimeout); err != nil {
+			logger.Printf("reload config: %v", err)
+		} else if connTimeout, err := time.ParseDuration(next.Milter.ConnectionTimeout); err != nil || connTimeout <= 0 {
+			logger.Printf("reload config: milter connection_timeout must be > 0, got %q", next.Milter.ConnectionTimeout)
+		} else {
+			out := milter.Config{
+				Mode:              next.Milter.Mode,
+				ScanTimeout:       timeout,
+				ReadTimeout:       readTimeout,
+				IdleTimeout:       idleTimeout,
+				WriteTimeout:      writeTimeout,
+				MaxMessageBytes:   next.Milter.MaxMessageBytes,
+				MaxConnections:    next.Milter.MaxConnections,
+				ConnectionTimeout: connTimeout,
+				UnavailableAction: next.Milter.UnavailableAction,
+				BlockMinSeverity:  next.Milter.BlockMinSeverity,
+				BlockRules:        next.Milter.BlockRules,
+			}
+			for _, p := range next.Milter.RecipientPolicies {
+				out.RecipientPolicies = append(out.RecipientPolicies, policy.RecipientRule{Pattern: p.Match, Mode: p.Mode})
+			}
+			if err := srv.Update(out); err != nil {
+				logger.Printf("reload config: %v", err)
+			} else {
+				current = next
+				logger.Printf("reloaded config from %s", *scanF.configPath)
+			}
 		}
-		readTimeout, idleTimeout, writeTimeout, err := parseConnectionTimeouts(next.Milter.ReadTimeout, next.Milter.IdleTimeout, next.Milter.WriteTimeout)
-		if err != nil {
-			return milter.Config{}, err
+		if swapped, err := reloadClassifier(scans, fresh, fs, scanF); err != nil {
+			if swapped {
+				logger.Printf("reload classifier: close old classifier: %v", err)
+			} else {
+				logger.Printf("reload classifier: %v", err)
+			}
+		} else {
+			logger.Printf("reloaded classifier from %s", *scanF.configPath)
 		}
-		out := milter.Config{
-			Mode:             next.Milter.Mode,
-			ScanTimeout:      timeout,
-			ReadTimeout:      readTimeout,
-			IdleTimeout:      idleTimeout,
-			WriteTimeout:     writeTimeout,
-			MaxMessageBytes:  next.Milter.MaxMessageBytes,
-			MaxConnections:   next.Milter.MaxConnections,
-			BlockMinSeverity: next.Milter.BlockMinSeverity,
-			BlockRules:       next.Milter.BlockRules,
-		}
-		for _, p := range next.Milter.RecipientPolicies {
-			out.RecipientPolicies = append(out.RecipientPolicies, policy.RecipientRule{Pattern: p.Match, Mode: p.Mode})
-		}
-		current = next
-		return out, nil
 	}
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
@@ -302,19 +360,13 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 						logger.Printf("reopened audit log %s", auditPath)
 					}
 				}
-				if next, err := reloadConfig(); err != nil {
-					logger.Printf("reload config: %v", err)
-				} else if err := srv.Update(next); err != nil {
-					logger.Printf("reload config: %v", err)
-				} else {
-					logger.Printf("reloaded config from %s", *scanF.configPath)
-				}
+				reload()
 			}
 		}
 	}()
 
 	if addr := strings.TrimSpace(cfg.Milter.MetricsAddr); addr != "" {
-		httpSrv := &http.Server{Addr: addr, Handler: newMetricsHandler(srv)}
+		httpSrv := newMetricsServer(addr, srv)
 		go func() {
 			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				logger.Printf("metrics server: %v", err)

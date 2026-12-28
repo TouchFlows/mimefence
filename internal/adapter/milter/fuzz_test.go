@@ -3,7 +3,9 @@ package milter
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -187,6 +189,119 @@ func FuzzReadPacket(f *testing.F) {
 				// Just ensure no panic; length checks are internal.
 			}
 			_ = cmd
+		}
+	})
+}
+
+func fuzzMilterPacket(cmd byte, data []byte) []byte {
+	packet := make([]byte, 5+len(data))
+	binary.BigEndian.PutUint32(packet[:4], uint32(len(data)+1))
+	packet[4] = cmd
+	copy(packet[5:], data)
+	return packet
+}
+
+func fuzzOptneg() []byte {
+	var payload [12]byte
+	binary.BigEndian.PutUint32(payload[0:4], version)
+	binary.BigEndian.PutUint32(payload[4:8], actionAddHeaders|actionChangeHeaders)
+	return fuzzMilterPacket(cmdOptneg, payload[:])
+}
+
+func joinFuzzPackets(packets ...[]byte) []byte {
+	return bytes.Join(packets, nil)
+}
+
+// FuzzSessionRun drives arbitrary bytes through a complete Milter session so
+// packet framing, option negotiation, macros, headers, bodies, recipients,
+// EOM and resets are all exercised together.
+func FuzzSessionRun(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(fuzzOptneg())
+	f.Add(fuzzMilterPacket(cmdOptneg, []byte{0, 0, 0}))
+	f.Add(joinFuzzPackets(
+		fuzzOptneg(),
+		fuzzMilterPacket(cmdMacro, []byte("C{daemon_port}\x0025\x00")),
+		fuzzMilterPacket(cmdMacro, []byte("Mi\x00QID1\x00")),
+		fuzzMilterPacket(cmdConnect, []byte("client.test\x004\x00")),
+		fuzzMilterPacket(cmdHelo, []byte("helo.test\x00")),
+		fuzzMilterPacket(cmdMail, []byte("<sender@example.org>\x00")),
+		fuzzMilterPacket(cmdRcpt, []byte("<user@example.org>\x00")),
+		fuzzMilterPacket(cmdHeader, []byte("Subject\x00Test\x00")),
+		fuzzMilterPacket(cmdEOH, nil),
+		fuzzMilterPacket(cmdBody, []byte("hello")),
+		fuzzMilterPacket(cmdBodyEOM, nil),
+		fuzzMilterPacket(cmdQuit, nil),
+	))
+	f.Add(joinFuzzPackets(
+		fuzzOptneg(),
+		fuzzMilterPacket(cmdMacro, []byte("M{daemon_port}\x0025\x00")),
+		fuzzMilterPacket(cmdMail, []byte("<a@example.org>\x00")),
+		fuzzMilterPacket(cmdRcpt, []byte("<one@example.org>\x00")),
+		fuzzMilterPacket(cmdAbort, nil),
+		fuzzMilterPacket(cmdMail, []byte("<b@example.org>\x00")),
+		fuzzMilterPacket(cmdRcpt, []byte("<two@example.org>\x00")),
+		fuzzMilterPacket(cmdBodyEOM, nil),
+		fuzzMilterPacket(cmdQuitNC, nil),
+		fuzzMilterPacket(cmdQuit, nil),
+	))
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff})
+	f.Add([]byte{0x7f, 0xff, 0xff, 0xff, 'O'})
+	f.Add(fuzzMilterPacket(cmdBody, bytes.Repeat([]byte("A"), 70<<10)))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 80<<10 {
+			data = data[:80<<10]
+		}
+		srv, err := New(Config{
+			MaxMessageBytes: 64 << 10,
+			Scan: func(context.Context, []byte) verdict.Verdict {
+				return verdict.New(nil)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &session{
+			server:   srv,
+			r:        bufio.NewReader(bytes.NewReader(data)),
+			w:        bufio.NewWriter(io.Discard),
+			macros:   make(map[string]string),
+			reserved: make(map[string]reservedHeader),
+		}
+		defer s.closeBodyFile()
+		_ = s.run(context.Background())
+		if s.buffered > srv.runtime().maxMessageBytes {
+			t.Fatalf("buffered %d bytes over limit %d", s.buffered, srv.runtime().maxMessageBytes)
+		}
+		if s.reservedTracked > maxReservedHeaders {
+			t.Fatalf("tracked %d reserved headers over limit %d", s.reservedTracked, maxReservedHeaders)
+		}
+	})
+}
+
+// FuzzHandleRcpt checks that recipient parsing never panics and does not
+// create more recipients than the input can contain.
+func FuzzHandleRcpt(f *testing.F) {
+	f.Add([]byte("<user@example.org>\x00"))
+	f.Add([]byte("<one@example.org>\x00<two@example.org>\x00"))
+	f.Add([]byte{})
+	f.Add([]byte{0})
+	f.Add([]byte("  < >\x00\x00<nested@example.org>\x00"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		srv, err := New(Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &session{server: srv, macros: make(map[string]string), reserved: make(map[string]reservedHeader)}
+		s.handleRcpt(data)
+		if len(s.recipients) > len(data) {
+			t.Fatalf("recipients %d exceed input length %d", len(s.recipients), len(data))
+		}
+		for _, rcpt := range s.recipients {
+			if rcpt == "" {
+				t.Fatal("empty recipient stored")
+			}
 		}
 	})
 }

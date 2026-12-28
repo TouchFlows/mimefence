@@ -482,6 +482,53 @@ func TestSenderSuppliedHeadersReplaced(t *testing.T) {
 	}
 }
 
+func TestDKIMCoveredReservedHeaderKept(t *testing.T) {
+	sock := startTestServer(t, Config{Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) }})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{
+		{"From", "sender@example.org"},
+		{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel; h=from:to:subject; bh=abc; b=first"},
+		{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel2;\r\n h=from : \r\n\tX-MIMEFence-Status : X-MIMEFence-Custom; bh=abc; b=second"},
+		{"Content-Type", "text/plain"},
+		{"X-MIMEFence-Status", "forged"},
+		{"X-MIMEFence-Custom", "forged too"},
+		{"X-MIMEFence-Rules", "FAKE-001"},
+	}, []byte("Hello"), 1)
+
+	chg := changes(responses)
+	if len(chg) != 1 || !strings.EqualFold(chg[0].name, policy.HeaderRulesName) || chg[0].value != "" {
+		t.Fatalf("reserved header changes = %+v, want only uncovered rules header deleted", chg)
+	}
+	if adds := addedMap(responses); len(adds) != 0 {
+		t.Fatalf("result headers added next to DKIM-covered header: %+v", adds)
+	}
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("last response = %+v, want continue", responses[len(responses)-1])
+	}
+}
+
+func TestDKIMUncoveredReservedHeaderStillDeleted(t *testing.T) {
+	sock := startTestServer(t, Config{Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) }})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{
+		{"From", "sender@example.org"},
+		{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel; h=from:to:subject; bh=abc; b=def"},
+		{"Content-Type", "text/plain"},
+		{"X-MIMEFence-Status", "forged"},
+	}, []byte("Hello"), 1)
+
+	chg := changes(responses)
+	if len(chg) != 1 || !strings.EqualFold(chg[0].name, policy.HeaderStatusName) || chg[0].value != "" {
+		t.Fatalf("reserved header changes = %+v, want one delete of status", chg)
+	}
+	if adds := addedMap(responses); adds[policy.HeaderStatusName] != string(verdict.StatusClean) {
+		t.Fatalf("result status = %q, want clean (adds: %+v)", adds[policy.HeaderStatusName], adds)
+	}
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("last response = %+v, want continue", responses[len(responses)-1])
+	}
+}
+
 func TestNonExternalNotScanned(t *testing.T) {
 	tests := []struct {
 		name string
