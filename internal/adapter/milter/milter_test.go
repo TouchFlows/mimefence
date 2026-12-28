@@ -833,6 +833,30 @@ func TestPerRecipientPolicyMostRestrictive(t *testing.T) {
 	}
 }
 
+func TestPerRecipientBlockThresholdOverride(t *testing.T) {
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeEnforce,
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityMedium}})
+		},
+		BlockMinSeverity: "medium",
+		RecipientPolicies: []policy.RecipientRule{
+			{Pattern: "@example.com", Mode: policy.ModeEnforce, BlockMinSeverity: "high"},
+		},
+	})
+	c := newTestClient(t, sock)
+	c.envelopeTo("25", "", "<user@example.com>")
+	c.expectContinue(cmdData, nil)
+	c.header(testHeader{"From", "a@b.com"})
+	c.expectContinue(cmdEOH, nil)
+	c.expectContinue(cmdBody, []byte("hello"))
+	responses := c.eom()
+	last := responses[len(responses)-1]
+	if last.cmd != respContinue {
+		t.Fatalf("expected continue with high threshold override, got %q", last.cmd)
+	}
+}
+
 func (c *testClient) envelopeTo(port, auth string, rcpts ...string) {
 	c.t.Helper()
 	c.macro('C', "j", "mx1.test", "{daemon_port}", port)

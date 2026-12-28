@@ -304,6 +304,9 @@ func normalizeConfig(cfg *Config) error {
 		if !policy.ValidRecipientMode(rp.Mode) {
 			return fmt.Errorf("invalid recipient mode %q for pattern %q", rp.Mode, rp.Pattern)
 		}
+		if rp.BlockMinSeverity != "" && rp.BlockMinSeverity != string(verdict.SeverityMedium) && rp.BlockMinSeverity != string(verdict.SeverityHigh) {
+			return fmt.Errorf("invalid recipient block severity %q for pattern %q", rp.BlockMinSeverity, rp.Pattern)
+		}
 	}
 	if cfg.ScanTimeout < 0 {
 		return fmt.Errorf("scan timeout must be > 0, got %s", cfg.ScanTimeout)
@@ -919,8 +922,13 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	}
 	external := policy.ExternalInbound(boundary)
 	mode := ""
+	blockMinSeverity := rt.blockMinSeverity
+	blockRules := rt.blockRules
 	if external {
-		mode = s.effectiveMode(rt)
+		resolved := s.effectivePolicy(rt)
+		mode = resolved.Mode
+		blockMinSeverity = resolved.BlockMinSeverity
+		blockRules = resolved.BlockRules
 	}
 	scan := external && mode != "" && mode != policy.ModeSkip
 	recipients := append([]string(nil), s.recipients...)
@@ -975,7 +983,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		if tempfail {
 			decision = policy.DecisionTempfail
 		} else {
-			blocked := v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, rt.blockMinSeverity, rt.blockRules)
+			blocked := v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, blockMinSeverity, blockRules)
 			decision = policy.DecisionFor(mode, v, blocked)
 		}
 	}
@@ -1259,10 +1267,11 @@ func (s *session) handleRcpt(data []byte) {
 }
 
 func (s *session) effectiveMode(rt *runtimeConfig) string {
-	if len(rt.recipientPolicies) == 0 {
-		return rt.mode
-	}
-	return policy.ResolveRecipientMode(s.recipients, rt.recipientPolicies, rt.mode)
+	return s.effectivePolicy(rt).Mode
+}
+
+func (s *session) effectivePolicy(rt *runtimeConfig) policy.RecipientResolution {
+	return policy.ResolveRecipientPolicy(s.recipients, rt.recipientPolicies, rt.mode, rt.blockMinSeverity, rt.blockRules)
 }
 
 // scan runs Scan under a hard deadline. Panics and timeouts become

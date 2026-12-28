@@ -230,6 +230,46 @@ func TestResolveRecipientMode(t *testing.T) {
 	}
 }
 
+func TestResolveRecipientPolicy(t *testing.T) {
+	rules := []RecipientRule{
+		{Pattern: "admin@example.com", Mode: ModeSkip},
+		{Pattern: "@example.com", Mode: ModeEnforce, BlockMinSeverity: "high", BlockRules: []string{"PI-001"}},
+		{Pattern: "*", Mode: ModeShadow},
+	}
+	tests := []struct {
+		name        string
+		recipients  []string
+		rules       []RecipientRule
+		defaultMode string
+		defaultMin  string
+		defaultRules []string
+		wantMode    string
+		wantMin     string
+		wantRules   []string
+	}{
+		{"no rules", []string{"user@example.com"}, nil, ModeShadow, "medium", nil, ModeShadow, "medium", nil},
+		{"override", []string{"user@example.com"}, rules, ModeShadow, "medium", []string{"PI-002"}, ModeEnforce, "high", []string{"PI-001"}},
+		{"skip all", []string{"admin@example.com"}, rules, ModeShadow, "medium", nil, "", "medium", nil},
+		{"most restrictive wins", []string{"admin@example.com", "user@example.com"}, rules, ModeShadow, "medium", nil, ModeEnforce, "high", []string{"PI-001"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolveRecipientPolicy(tc.recipients, tc.rules, tc.defaultMode, tc.defaultMin, tc.defaultRules)
+			if got.Mode != tc.wantMode || got.BlockMinSeverity != tc.wantMin {
+				t.Fatalf("ResolveRecipientPolicy(%v) = %+v, want mode=%q min=%q", tc.recipients, got, tc.wantMode, tc.wantMin)
+			}
+			if len(got.BlockRules) != len(tc.wantRules) {
+				t.Fatalf("block rules = %v, want %v", got.BlockRules, tc.wantRules)
+			}
+			for i := range got.BlockRules {
+				if got.BlockRules[i] != tc.wantRules[i] {
+					t.Fatalf("block rules = %v, want %v", got.BlockRules, tc.wantRules)
+				}
+			}
+		})
+	}
+}
+
 func TestMaxSeverity(t *testing.T) {
 	tests := []struct {
 		name     string
