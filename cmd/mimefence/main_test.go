@@ -224,7 +224,7 @@ func TestCLIEntryPoint(t *testing.T) {
 		{name: "admitted clean scan", args: []string{"scan", benign}, wantCode: 0, wantStdout: `"status": "clean"`},
 		{name: "admitted attack scan", args: []string{"scan", attack}, wantCode: 0, wantStdout: `"status": "suspicious"`},
 		{name: "rejected no command", args: nil, wantCode: 2, wantStderr: usage},
-		{name: "rejected unknown command", args: []string{"version"}, wantCode: 2, wantStderr: usage},
+		{name: "rejected unknown command", args: []string{"bogus"}, wantCode: 2, wantStderr: usage},
 		{name: "rejected extra argument", args: []string{"scan", benign, attack}, wantCode: 2, wantStderr: usage},
 		{name: "rejected missing file", args: []string{"scan", filepath.Join(t.TempDir(), "missing.eml")}, wantCode: 2, wantStderr: "mimefence:"},
 	}

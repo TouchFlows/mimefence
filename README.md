@@ -384,6 +384,30 @@ older audit lines without `finding_details`, it falls back to `max_severity`:
 lines without it count as medium for a medium threshold and as
 `unknown_severity` for a high threshold. It never contains message content.
 
+## Version
+
+```bash
+mimefence version
+mimefence version --json
+```
+
+Build metadata can be set with `-ldflags "-X main.buildVersion=... -X main.buildCommit=... -X main.buildDate=..."`.
+
+## Pre-start check
+
+Run this before a restart to validate the config, files and block rule IDs
+without opening the Milter socket:
+
+```bash
+mimefence check --config /etc/mimefence/mimefence.json
+```
+
+It checks the socket and audit log directories, classifier model and tokenizer
+files, classifier loading, and block rule IDs. Unknown or duplicate block rule
+IDs are errors for this command. It prints `OK:` and exits 0 when valid, prints
+each problem to stderr and exits 1 when validation fails, and exits 2 for bad
+flags.
+
 ## Sieve example (quarantine mode)
 
 Quarantine mode keeps delivery and marks suspicious mail. A global Sieve rule
