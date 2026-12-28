@@ -174,7 +174,10 @@ content. An empty value disables it.
   exceeds `max_message_bytes` also becomes `unavailable`; do not combine a
   small limit with `tempfail` unless deferral is intended.
 - Metrics: `--metrics-addr 127.0.0.1:9090` serves Prometheus text at `/metrics`
-  with the scan counters, the tempfail counter and a scan-duration histogram.
+  with the scan counters, the tempfail counter, a scan-duration histogram,
+  `mimefence_milter_rule_matches_total{mode,rule}` for each rule found in a
+  scanned message and `mimefence_milter_decisions_total{mode,decision}` for
+  each Milter decision. `rule_matches` counts a rule once per message.
   Leave it empty to disable the listener. The listener has short read and write
   timeouts, and `SIGHUP` moves it when the configured address changes; if the
   new address cannot be opened, the old listener keeps serving. Useful alerts
