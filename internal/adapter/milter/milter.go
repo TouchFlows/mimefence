@@ -781,6 +781,12 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		event.Status = string(v.Status)
 		event.Findings = len(v.Findings)
 		event.Rules = policy.RuleList(v.Findings)
+		if v.Classifier != nil && len(v.Classifier.Scores) > 0 {
+			event.Scores = make(map[string]float64, len(v.Classifier.Scores))
+			for name, score := range v.Classifier.Scores {
+				event.Scores[name] = score
+			}
+		}
 		event.DurationMs = elapsed.Milliseconds()
 	}
 	s.server.cfg.AuditLog(event)
