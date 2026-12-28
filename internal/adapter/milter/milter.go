@@ -1,10 +1,11 @@
 // Package milter implements a Postfix before-queue Milter adapter for
 // MIMEFence. It depends on the inspection core and never the reverse.
 //
-// The adapter is external-inbound only and shadow mode only: it adds
-// informational X-MIMEFence-* headers to scanned messages and always lets
-// delivery continue. A scanner error, timeout or protocol failure never
-// rejects or defers a message.
+// The adapter handles external inbound mail only. In shadow mode it adds
+// informational X-MIMEFence-* headers. In enforce mode it rejects suspicious
+// mail that meets the block threshold. In quarantine mode it keeps delivery
+// and tags suspicious mail for a Sieve rule. A scanner error, timeout or
+// protocol failure never rejects or defers a message.
 package milter
 
 import (
@@ -200,10 +201,6 @@ func (s *Server) recordDuration(d time.Duration) {
 	if ms < 0 {
 		ms = 0
 	}
-	s.srvBucketsAdd(ms)
-}
-
-func (s *Server) srvBucketsAdd(ms int64) {
 	idx := 0
 	for idx < len(scanDurationBucketsMs) && float64(ms) > scanDurationBucketsMs[idx] {
 		idx++
@@ -646,6 +643,7 @@ func (s *session) handleHeader(data []byte) {
 	}
 	s.headers = nil
 	s.body = bytes.Buffer{}
+	s.closeBodyFile()
 }
 
 // trackReserved keeps only bounded per-name counts, so oversized messages with
