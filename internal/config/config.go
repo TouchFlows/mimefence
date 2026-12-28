@@ -36,6 +36,8 @@ type MilterConfig struct {
 	ScanTimeout           string            `json:"scan_timeout"`
 	MaxMessageBytes       int               `json:"max_message_bytes"`
 	MaxConnections        int               `json:"max_connections"`
+	ConnectionTimeout     string            `json:"connection_timeout"`
+	UnavailableAction     string            `json:"unavailable_action"`
 	AuditLog              string            `json:"audit_log"`
 	AuditRedactRecipients bool              `json:"audit_redact_recipients"`
 	MetricsAddr           string            `json:"metrics_addr"`
@@ -67,12 +69,14 @@ func Default() Config {
 			Thresholds:   classifier.DefaultThresholds(),
 		},
 		Milter: MilterConfig{
-			Socket:           "/var/spool/postfix/mimefence/mimefence.sock",
-			Mode:             policy.ModeShadow,
-			ScanTimeout:      "30s",
-			MaxMessageBytes:  policy.DefaultMilterMaxMessageBytes,
-			MaxConnections:   policy.DefaultMilterMaxConnections,
-			BlockMinSeverity: "medium",
+			Socket:            "/var/spool/postfix/mimefence/mimefence.sock",
+			Mode:              policy.ModeShadow,
+			ScanTimeout:       "30s",
+			MaxMessageBytes:   policy.DefaultMilterMaxMessageBytes,
+			MaxConnections:    policy.DefaultMilterMaxConnections,
+			ConnectionTimeout: "2m",
+			UnavailableAction: "continue",
+			BlockMinSeverity:  "medium",
 		},
 	}
 }
@@ -181,6 +185,22 @@ func Parse(data []byte) (Config, error) {
 	}
 	if cfg.Milter.MaxConnections == 0 {
 		cfg.Milter.MaxConnections = policy.DefaultMilterMaxConnections
+	}
+	if cfg.Milter.ConnectionTimeout == "" {
+		cfg.Milter.ConnectionTimeout = "2m"
+	}
+	connTimeout, err := time.ParseDuration(cfg.Milter.ConnectionTimeout)
+	if err != nil {
+		return Config{}, fmt.Errorf("milter connection_timeout: %w", err)
+	}
+	if connTimeout <= 0 {
+		return Config{}, fmt.Errorf("milter connection_timeout must be > 0, got %s", cfg.Milter.ConnectionTimeout)
+	}
+	if cfg.Milter.UnavailableAction == "" {
+		cfg.Milter.UnavailableAction = "continue"
+	}
+	if !policy.ValidUnavailableAction(cfg.Milter.UnavailableAction) {
+		return Config{}, fmt.Errorf("milter unavailable_action must be continue or tempfail, got %q", cfg.Milter.UnavailableAction)
 	}
 	if cfg.Milter.BlockMinSeverity == "" {
 		cfg.Milter.BlockMinSeverity = "medium"

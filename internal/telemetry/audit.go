@@ -24,6 +24,7 @@ type AuditEvent struct {
 	Status       string   `json:"status,omitempty"`
 	Findings     int      `json:"findings,omitempty"`
 	Rules        string   `json:"rules,omitempty"`
+	MaxSeverity  string   `json:"max_severity,omitempty"`
 	DurationMs   int64    `json:"duration_ms,omitempty"`
 	Action       string   `json:"action"`
 	HeadersAdded bool     `json:"headers_added,omitempty"`

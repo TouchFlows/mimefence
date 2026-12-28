@@ -173,6 +173,40 @@ func TestResolveRecipientMode(t *testing.T) {
 	}
 }
 
+func TestMaxSeverity(t *testing.T) {
+	tests := []struct {
+		name     string
+		findings []verdict.Finding
+		want     string
+	}{
+		{"none", nil, ""},
+		{"medium", []verdict.Finding{{RuleID: "a", Severity: verdict.SeverityMedium}}, "medium"},
+		{"high", []verdict.Finding{{RuleID: "a", Severity: verdict.SeverityMedium}, {RuleID: "b", Severity: verdict.SeverityHigh}}, "high"},
+		{"empty severity counts as medium", []verdict.Finding{{RuleID: "a"}}, "medium"},
+		{"unknown severity", []verdict.Finding{{RuleID: "a", Severity: "low"}}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MaxSeverity(tc.findings); got != tc.want {
+				t.Fatalf("MaxSeverity = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidUnavailableAction(t *testing.T) {
+	for _, action := range []string{"", UnavailableContinue, UnavailableTempfail} {
+		if !ValidUnavailableAction(action) {
+			t.Fatalf("ValidUnavailableAction(%q) = false, want true", action)
+		}
+	}
+	for _, action := range []string{"defer", "reject", "CONTINUE"} {
+		if ValidUnavailableAction(action) {
+			t.Fatalf("ValidUnavailableAction(%q) = true, want false", action)
+		}
+	}
+}
+
 func TestShouldBlock(t *testing.T) {
 	medium := []verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityMedium}}
 	high := []verdict.Finding{{RuleID: "PI-002", Severity: verdict.SeverityHigh}}
