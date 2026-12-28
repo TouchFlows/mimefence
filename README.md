@@ -288,9 +288,9 @@ mail, and the count, min and max of each recorded raw classifier score (for
 example `attack` and `harmful`), both overall and split by scan status
 (`clean`, `suspicious`) in `score_ranges_by_status`. With
 `--block-min-severity` or `--block-rules` it adds a `simulation` object with
-`would_block` under the proposed settings. The simulation applies the block
-threshold and block rule list to each recorded finding, the same way the
-Milter does. For older audit lines without `finding_details`, it falls back to
+`would_block` under the proposed settings and `would_block_rules`, the ranked
+rules that trigger those blocks. The simulation applies the block threshold
+and block rule list to each recorded finding, the same way the Milter does. For older audit lines without `finding_details`, it falls back to
 `max_severity`: lines without it count as medium for a medium threshold and
 as `unknown_severity` for a high threshold. It never contains message content.
 

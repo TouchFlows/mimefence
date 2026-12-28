@@ -264,6 +264,38 @@ func TestValidUnavailableAction(t *testing.T) {
 	}
 }
 
+func TestBlockingRuleIDs(t *testing.T) {
+	findings := []verdict.Finding{
+		{RuleID: "PI-001", Severity: verdict.SeverityMedium},
+		{RuleID: "CLF-001", Severity: verdict.SeverityHigh},
+		{RuleID: "PI-001", Severity: verdict.SeverityHigh},
+		{RuleID: "LOW-001", Severity: "low"},
+	}
+	tests := []struct {
+		name  string
+		min   string
+		rules []string
+		want  string
+	}{
+		{"medium default", "", nil, "PI-001,CLF-001"},
+		{"high threshold", "high", nil, "CLF-001,PI-001"},
+		{"listed rules", "medium", []string{"PI-001"}, "PI-001"},
+		{"no matching rule", "medium", []string{"OTHER"}, ""},
+		{"high with listed rule", "high", []string{"PI-001"}, "PI-001"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := strings.Join(BlockingRuleIDs(findings, tc.min, tc.rules), ",")
+			if got != tc.want {
+				t.Fatalf("BlockingRuleIDs = %q, want %q", got, tc.want)
+			}
+			if blocked := ShouldBlock(findings, tc.min, tc.rules); blocked != (tc.want != "") {
+				t.Fatalf("ShouldBlock = %v, want %v", blocked, tc.want != "")
+			}
+		})
+	}
+}
+
 func TestShouldBlock(t *testing.T) {
 	medium := []verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityMedium}}
 	high := []verdict.Finding{{RuleID: "PI-002", Severity: verdict.SeverityHigh}}

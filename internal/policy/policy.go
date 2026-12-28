@@ -209,6 +209,13 @@ func severityRank(s string) int {
 // is "medium" (the default, so any finding blocks) or "high". When blockRules
 // is not empty, only findings whose rule ID is listed can block.
 func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []string) bool {
+	return len(BlockingRuleIDs(findings, minSeverity, blockRules)) > 0
+}
+
+// BlockingRuleIDs returns the deduplicated rule IDs of the findings that meet
+// the block threshold and block rule list, in finding order. It uses the same
+// checks as ShouldBlock.
+func BlockingRuleIDs(findings []verdict.Finding, minSeverity string, blockRules []string) []string {
 	min := severityRank(minSeverity)
 	if min == 0 {
 		min = severityRank(string(verdict.SeverityMedium))
@@ -222,6 +229,8 @@ func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []st
 			}
 		}
 	}
+	var ids []string
+	seen := make(map[string]bool)
 	for _, f := range findings {
 		if severityRank(string(f.Severity)) < min {
 			continue
@@ -229,9 +238,13 @@ func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []st
 		if allowed != nil && !allowed[f.RuleID] {
 			continue
 		}
-		return true
+		if f.RuleID == "" || seen[f.RuleID] {
+			continue
+		}
+		seen[f.RuleID] = true
+		ids = append(ids, f.RuleID)
 	}
-	return false
+	return ids
 }
 
 // MaxSeverity returns the highest finding severity: "high" when any finding
