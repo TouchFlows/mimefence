@@ -279,10 +279,14 @@ mimefence report --audit-log /var/log/mimefence/audit.jsonl \
   --block-min-severity high --block-rules PI-001,PI-002
 ```
 
-It prints JSON with events, scanned, clean, suspicious, unavailable, malformed
-line count, the top rules and recipients behind suspicious mail, full rule
-counts over scanned mail, and the count, min and max of each recorded raw
-classifier score (for example `attack` and `harmful`). With
+It reads the given audit log and its rotated siblings in the same directory
+(`name.1`, `name.2.gz`, and so on, oldest first) and lists the files it read in
+`files`. Only numeric rotation suffixes are included. It prints JSON with
+events, scanned, clean, suspicious, unavailable, malformed line count, the top
+rules and recipients behind suspicious mail, full rule counts over scanned
+mail, and the count, min and max of each recorded raw classifier score (for
+example `attack` and `harmful`), both overall and split by scan status
+(`clean`, `suspicious`) in `score_ranges_by_status`. With
 `--block-min-severity` or `--block-rules` it adds a `simulation` object with
 `would_block` under the proposed settings. The simulation applies the block
 threshold and block rule list to each recorded finding, the same way the
