@@ -37,7 +37,11 @@ func (p Part) IsText() bool {
 	case "application/json", "application/xml", "application/xhtml+xml", "application/yaml", "application/x-yaml", "application/sql":
 		return true
 	}
-	switch strings.ToLower(filepath.Ext(p.FileName)) {
+	return isTextExtension(p.FileName)
+}
+
+func isTextExtension(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
 	case ".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm", ".eml", ".log", ".yaml", ".yml", ".sql":
 		return true
 	}
@@ -231,6 +235,10 @@ func Extract(m *Message) Extraction {
 	var ex Extraction
 	var visibleParts, hiddenParts, rawHTML []string
 	for _, part := range m.Parts {
+		if isZipPart(part) {
+			ex.Segments = append(ex.Segments, extractArchive(part)...)
+			continue
+		}
 		if !part.IsText() {
 			continue
 		}
