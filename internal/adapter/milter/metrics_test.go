@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +40,29 @@ func TestRecordDurationHistogram(t *testing.T) {
 	}
 	if perBucket[10] != 1 || perBucket[100] != 1 || perBucket[1000] != 1 {
 		t.Fatalf("buckets = %+v", m.DurationBuckets)
+	}
+}
+
+func TestMetricRuleID(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"spaces", " \t\n", ""},
+		{"normal", " PI-001 ", "PI-001"},
+		{"control", "PI-\x00\t\n001", "PI-???001"},
+		{"non-ascii", "PÍ-规则", "P?-??"},
+		{"long", strings.Repeat("A", 70), strings.Repeat("A", 64)},
+		{"long non-ascii", strings.Repeat("é", 70), strings.Repeat("?", 64)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := metricRuleID(tt.in); got != tt.want {
+				t.Fatalf("metricRuleID(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
 	}
 }
 
