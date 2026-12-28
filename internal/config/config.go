@@ -15,10 +15,12 @@ import (
 	"github.com/TouchFlows/mimefence/internal/policy"
 )
 
-// Config is the top-level JSON configuration.
+// Config is the top-level JSON configuration. Warnings holds non-fatal
+// validation warnings found while parsing.
 type Config struct {
 	Classifier ClassifierConfig `json:"classifier"`
 	Milter     MilterConfig     `json:"milter"`
+	Warnings   []string         `json:"-"`
 }
 
 // RecipientPolicy maps a recipient pattern to a mode.
@@ -171,6 +173,9 @@ func Parse(data []byte) (Config, error) {
 		if strings.TrimSpace(id) == "" {
 			return Config{}, fmt.Errorf("milter block_rules[%d] must not be empty", i)
 		}
+	}
+	for _, warning := range policy.RuleIDWarnings(cfg.Milter.BlockRules) {
+		cfg.Warnings = append(cfg.Warnings, "milter block_rules: "+warning)
 	}
 	if strings.TrimSpace(cfg.Milter.Socket) == "" {
 		return Config{}, errors.New("milter socket must not be empty")

@@ -66,7 +66,7 @@ func TestMilterCommandStartsAndStops(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		done <- runContext(ctx, []string{"milter", "--socket", sock, "--mode", "shadow", "--scan-timeout", "5s"}, &stdout, &stderr)
+		done <- runContext(ctx, []string{"milter", "--socket", sock, "--mode", "shadow", "--scan-timeout", "5s", "--block-rules", "PI-001,PI-001,UNKNOWN-FLAG"}, &stdout, &stderr)
 	}()
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -92,6 +92,14 @@ func TestMilterCommandStartsAndStops(t *testing.T) {
 	}
 	if _, err := os.Stat(sock); !os.IsNotExist(err) {
 		t.Fatalf("socket still exists after stop: %v", err)
+	}
+	for _, want := range []string{
+		`mimefence: --block-rules: duplicate rule ID "PI-001"`,
+		`mimefence: --block-rules: unknown rule ID "UNKNOWN-FLAG"`,
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
 	}
 }
 
@@ -333,14 +341,14 @@ func TestMilterSIGHUPReloadsAuditRedactionPathAndMetrics(t *testing.T) {
 	auditB := filepath.Join(dir, "audit-b.jsonl")
 	addrA := freeTCPAddr(t)
 	addrB := freeTCPAddr(t)
-	writeCfg := func(auditPath string, redact bool, metricsAddr string) {
+	writeCfg := func(auditPath string, redact bool, metricsAddr, blockRules string) {
 		t.Helper()
-		body := fmt.Sprintf(`{"milter":{"socket":%q,"mode":"shadow","scan_timeout":"5s","audit_log":%q,"audit_redact_recipients":%t,"metrics_addr":%q}}`, sock, auditPath, redact, metricsAddr)
+		body := fmt.Sprintf(`{"milter":{"socket":%q,"mode":"shadow","scan_timeout":"5s","audit_log":%q,"audit_redact_recipients":%t,"metrics_addr":%q,"block_rules":%s}}`, sock, auditPath, redact, metricsAddr, blockRules)
 		if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeCfg(auditA, false, addrA)
+	writeCfg(auditA, false, addrA, `["BAD-INIT","PI-001","PI-001"]`)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var stderr lockedBuffer
@@ -372,6 +380,14 @@ func TestMilterSIGHUPReloadsAuditRedactionPathAndMetrics(t *testing.T) {
 		_, err := fetchMetrics(addrA)
 		return err == nil
 	})
+	for _, want := range []string{
+		`mimefence: config: milter block_rules: unknown rule ID "BAD-INIT"`,
+		`mimefence: config: milter block_rules: duplicate rule ID "PI-001"`,
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
+	}
 
 	sendMilterMessage(t, sock, "Q1")
 	gotA := readFileString(t, auditA)
@@ -379,7 +395,7 @@ func TestMilterSIGHUPReloadsAuditRedactionPathAndMetrics(t *testing.T) {
 		t.Fatalf("initial audit log = %q", gotA)
 	}
 
-	writeCfg(auditB, true, addrB)
+	writeCfg(auditB, true, addrB, `["PI-001"]`)
 	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
 		t.Fatal(err)
 	}
@@ -404,6 +420,16 @@ func TestMilterSIGHUPReloadsAuditRedactionPathAndMetrics(t *testing.T) {
 	if strings.Contains(gotA, `"Q2"`) || strings.Count(gotA, "\n") != 1 {
 		t.Fatalf("old audit log changed after reload: %q", gotA)
 	}
+
+	writeCfg(auditB, true, addrB, `["PI-001","BAD-RELOAD","PI-001"]`)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "reload block_rules warnings", func() bool {
+		out := stderr.String()
+		return strings.Contains(out, `reload config: milter block_rules: unknown rule ID "BAD-RELOAD"`) &&
+			strings.Contains(out, `reload config: milter block_rules: duplicate rule ID "PI-001"`)
+	})
 }
 
 func TestAuditSinkSwitchesPathAndRedaction(t *testing.T) {

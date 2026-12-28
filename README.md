@@ -150,7 +150,11 @@ content. An empty value disables it.
   header and the audit log `decision` field state what the Milter did:
   `continue` when suspicious mail is below the threshold, `reject` when it
   blocks, `quarantine` for suspicious mail in quarantine mode, and `tempfail`
-  when an unavailable scan is deferred by `unavailable_action=tempfail`.
+  when an unavailable scan is deferred by `unavailable_action=tempfail`. Known
+  rule IDs are `PI-001` to `PI-009`, `UNI-BIDI`, `UNI-TAG`, `UNI-ZW`, `CLF-001`
+  and `CLF-002`. Unknown or duplicate IDs in `milter.block_rules` log a warning
+  at startup and on reload, and do not stop the Milter. `--block-rules` warns
+  the same way.
 - Audit log privacy and rotation: `milter.audit_redact_recipients` hides local
   parts (for example `u***@example.org`). Send `SIGHUP` to reopen the audit log
   after rotation and to reload mode, recipient policy, thresholds, timeouts,
@@ -317,28 +321,61 @@ switching to enforce or quarantine:
 
 ```bash
 mimefence report --audit-log /var/log/mimefence/audit.jsonl
+# Limit to one time range:
+mimefence report --audit-log /var/log/mimefence/audit.jsonl \
+  --since 2026-12-01 --until 2026-12-28
 # Simulate proposed enforce settings:
 mimefence report --audit-log /var/log/mimefence/audit.jsonl \
   --block-min-severity high --block-rules PI-001,PI-002
+# Compare candidate block rule sets at medium and high:
+mimefence report --audit-log /var/log/mimefence/audit.jsonl \
+  --block-min-severity high --block-rules PI-001 \
+  --candidate-block-rules PI-001,CLF-001 \
+  --candidate-block-rules PI-002
 ```
 
 It reads the given audit log and its rotated siblings in the same directory
 (`name.1`, `name.2.gz`, and so on, oldest first) and lists the files it read in
-`files`. Only numeric rotation suffixes are included. It prints JSON with
-events, scanned, clean, suspicious, unavailable, malformed line count, the top
-rules and recipients behind suspicious mail, full rule counts over scanned
+`files`. Only numeric rotation suffixes are included. `--since` and `--until`
+limit the report to events at or after and at or before the given time. Each
+accepts an RFC3339 timestamp or a `YYYY-MM-DD` UTC date; a date covers the
+whole UTC day. `--since` must not be after `--until`. All event counts and
+simulation results use only the events in range. Events with a missing or
+invalid `time` are left out when either flag is set. It prints JSON with
+events, scanned, clean, suspicious, unavailable, malformed line count, the
+number of scanned findings with an empty rule ID (`empty_rule_id_findings`), the
+top rules and recipients behind suspicious mail, full rule counts over scanned
 mail, and the count, min and max of each recorded raw classifier score (for
 example `attack` and `harmful`), both overall and split by scan status
 (`clean`, `suspicious`) in `score_ranges_by_status`. With
-`--block-min-severity` or `--block-rules`, it adds a `simulation` object. Its
-top-level fields use the selected threshold: `min_severity` (`medium` by
-default, or the `--block-min-severity` value), `would_block`,
-`would_block_rules` and, when nonzero, `unknown_severity`. `block_rules` lists
-the rule filter when set. `threshold_sweep` always lists both `medium` and
-`high` with the same `block_rules` filter, in that order. Each entry has
-`min_severity`, `would_block`, `would_block_rules` and, when nonzero,
-`unknown_severity`. The top-level counts and rules equal the sweep entry for
-the selected threshold.
+`--block-min-severity`, `--block-rules` or `--candidate-block-rules`, it adds
+a `simulation` object. Its top-level fields use the selected threshold:
+`min_severity` (`medium` by default, or the `--block-min-severity` value),
+`would_block`, `would_block_rules` and, when nonzero, `unknown_severity`.
+`block_rules` lists the rule filter when set. `threshold_sweep` always lists
+both `medium` and `high` with the same `block_rules` filter, in that order.
+Each entry has `min_severity`, `would_block`, `would_block_rules` and, when
+nonzero, `unknown_severity`. The top-level counts and rules equal the sweep
+entry for the selected threshold.
+
+Repeat `--candidate-block-rules ids` to compare alternate block rule sets in
+one run. Each value uses the same format as `--block-rules`; an empty value
+means all rules. `candidate_block_rules` lists each set in flag order under
+`block_rules`. Each set has `thresholds` for `medium` and `high`, in that
+order. Each entry has `min_severity`, `would_block` and `extra_would_block`.
+`would_block` counts messages the candidate set blocks. `extra_would_block`
+counts messages the candidate set blocks that the selected settings (the
+`--block-rules` filter, or all rules when unset) do not block at the same
+threshold. Unknown or duplicate IDs in `--block-rules` or
+`--candidate-block-rules` print a warning to stderr and do not stop the report,
+the same way as the Milter settings.
+
+`daily_block_trend` lists one entry per UTC day with dated suspicious events,
+oldest first. Each entry has `date`, `suspicious`, `would_block` and
+`rejected`. `would_block` uses the selected threshold and `--block-rules`
+filter. `rejected` counts events whose audit `decision` is `reject`, so
+enforce-mode blocks show next to simulated blocks. Events without a valid
+`time` are left out of the daily trend.
 
 The simulation applies the block threshold and block rule list to each
 recorded finding, the same way the Milter does. A finding with an empty rule ID

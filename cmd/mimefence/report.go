@@ -13,13 +13,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/TouchFlows/mimefence/internal/policy"
 	"github.com/TouchFlows/mimefence/internal/telemetry"
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
-const reportUsage = "usage: mimefence report --audit-log path [--block-min-severity medium|high] [--block-rules ids]"
+const reportUsage = "usage: mimefence report --audit-log path [--since time] [--until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
 
 // countEntry is one ranked item in a report.
 type countEntry struct {
@@ -43,17 +44,45 @@ type reportThreshold struct {
 	UnknownSeverity int          `json:"unknown_severity,omitempty"`
 }
 
+// reportCandidateThreshold is one threshold result for a candidate block rule
+// set. ExtraWouldBlock counts messages this set blocks that the selected
+// settings do not block at the same threshold.
+type reportCandidateThreshold struct {
+	MinSeverity     string `json:"min_severity"`
+	WouldBlock      int    `json:"would_block"`
+	ExtraWouldBlock int    `json:"extra_would_block"`
+}
+
+// reportCandidateRules is the impact of one candidate block rule set.
+type reportCandidateRules struct {
+	BlockRules []string                   `json:"block_rules"`
+	Thresholds []reportCandidateThreshold `json:"thresholds"`
+}
+
+// reportDailyBlock is the block trend for one UTC day. Rejected counts audit
+// decisions of reject; WouldBlock counts simulated blocks under the selected
+// settings.
+type reportDailyBlock struct {
+	Date       string `json:"date"`
+	Suspicious int    `json:"suspicious"`
+	WouldBlock int    `json:"would_block"`
+	Rejected   int    `json:"rejected"`
+}
+
 // reportSimulation shows how many audited suspicious messages would be
 // blocked under proposed enforce settings. The top-level counts use the
 // selected threshold; ThresholdSweep always shows medium and high with the
-// same block rule filter.
+// same block rule filter. CandidateBlockRules compares alternate rule sets
+// with that sweep.
 type reportSimulation struct {
-	MinSeverity     string            `json:"min_severity"`
-	BlockRules      []string          `json:"block_rules,omitempty"`
-	WouldBlock      int               `json:"would_block"`
-	WouldBlockRules []countEntry      `json:"would_block_rules,omitempty"`
-	UnknownSeverity int               `json:"unknown_severity,omitempty"`
-	ThresholdSweep  []reportThreshold `json:"threshold_sweep,omitempty"`
+	MinSeverity         string                 `json:"min_severity"`
+	BlockRules          []string               `json:"block_rules,omitempty"`
+	WouldBlock          int                    `json:"would_block"`
+	WouldBlockRules     []countEntry           `json:"would_block_rules,omitempty"`
+	UnknownSeverity     int                    `json:"unknown_severity,omitempty"`
+	ThresholdSweep      []reportThreshold      `json:"threshold_sweep,omitempty"`
+	CandidateBlockRules []reportCandidateRules `json:"candidate_block_rules,omitempty"`
+	DailyBlockTrend     []reportDailyBlock     `json:"daily_block_trend,omitempty"`
 }
 
 // auditReport summarizes an audit log to show the impact of switching from
@@ -67,6 +96,7 @@ type auditReport struct {
 	Suspicious          int                              `json:"suspicious"`
 	Unavailable         int                              `json:"unavailable"`
 	Malformed           int                              `json:"malformed"`
+	EmptyRuleIDFindings int                              `json:"empty_rule_id_findings"`
 	TopRules            []countEntry                     `json:"top_rules,omitempty"`
 	RuleCounts          []countEntry                     `json:"rule_counts,omitempty"`
 	ScoreRanges         map[string]scoreRange            `json:"score_ranges,omitempty"`
@@ -76,9 +106,12 @@ type auditReport struct {
 }
 
 type reportOptions struct {
-	simulate    bool
-	minSeverity string
-	blockRules  []string
+	simulate            bool
+	minSeverity         string
+	blockRules          []string
+	candidateBlockRules [][]string
+	since               time.Time
+	until               time.Time
 }
 
 // simulationThresholds is the fixed order of the threshold sweep.
@@ -91,14 +124,40 @@ type simulationTally struct {
 	blockRules map[string]int
 }
 
+// candidateThresholdTally collects counts for one candidate at one threshold.
+type candidateThresholdTally struct {
+	wouldBlock int
+	extra      int
+}
+
+// candidateTally collects simulation counts for one candidate rule set.
+type candidateTally struct {
+	blockRules []string
+	sweep      map[string]*candidateThresholdTally
+}
+
+// multiStringFlag collects a repeatable string flag.
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string { return strings.Join(*m, "; ") }
+
+func (m *multiStringFlag) Set(value string) error {
+	*m = append(*m, value)
+	return nil
+}
+
 const maxReportItems = 10
 
 func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	auditLogFlag := fs.String("audit-log", "", "path to the audit log file (JSON lines)")
+	sinceFlag := fs.String("since", "", "include events at or after this time (RFC3339 or YYYY-MM-DD UTC)")
+	untilFlag := fs.String("until", "", "include events at or before this time (RFC3339 or YYYY-MM-DD UTC, end of day)")
 	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: selected minimum finding severity (medium or high); threshold_sweep always covers both")
 	blockRulesFlag := fs.String("block-rules", "", "simulate blocking: comma-separated rule IDs applied to the selected threshold and threshold_sweep; empty allows all rules")
+	var candidateRulesFlag multiStringFlag
+	fs.Var(&candidateRulesFlag, "candidate-block-rules", "simulate blocking: candidate block rule IDs to compare at medium and high; repeat for several sets (empty allows all rules)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -113,7 +172,27 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	set := make(map[string]bool)
 	fs.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
 	var opts reportOptions
-	if set["block-min-severity"] || set["block-rules"] {
+	if set["since"] {
+		t, err := parseReportTime(*sinceFlag, false)
+		if err != nil {
+			fmt.Fprintf(stderr, "mimefence: report: --since: %v\n", err)
+			return 2
+		}
+		opts.since = t
+	}
+	if set["until"] {
+		t, err := parseReportTime(*untilFlag, true)
+		if err != nil {
+			fmt.Fprintf(stderr, "mimefence: report: --until: %v\n", err)
+			return 2
+		}
+		opts.until = t
+	}
+	if !opts.since.IsZero() && !opts.until.IsZero() && opts.since.After(opts.until) {
+		fmt.Fprintln(stderr, "mimefence: report: --since must not be after --until")
+		return 2
+	}
+	if set["block-min-severity"] || set["block-rules"] || len(candidateRulesFlag) > 0 {
 		opts.simulate = true
 		opts.minSeverity = "medium"
 		if set["block-min-severity"] {
@@ -124,11 +203,13 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			opts.minSeverity = *blockMinSeverityFlag
 		}
 		if set["block-rules"] {
-			for _, id := range strings.Split(*blockRulesFlag, ",") {
-				if id = strings.TrimSpace(id); id != "" {
-					opts.blockRules = append(opts.blockRules, id)
-				}
-			}
+			opts.blockRules = splitRules(*blockRulesFlag)
+			warnRuleIDProblems(stderr, "report: --block-rules", opts.blockRules)
+		}
+		for _, value := range candidateRulesFlag {
+			rules := splitRules(value)
+			opts.candidateBlockRules = append(opts.candidateBlockRules, rules)
+			warnRuleIDProblems(stderr, "report: --candidate-block-rules", rules)
 		}
 	}
 	report, err := summarizeAuditLogFiles(*auditLogFlag, opts)
@@ -172,6 +253,7 @@ type auditAccumulator struct {
 	suspicious          int
 	unavailable         int
 	malformed           int
+	emptyRuleIDFindings int
 	rules               map[string]int
 	ruleCounts          map[string]int
 	scoreRanges         map[string]scoreRange
@@ -180,6 +262,8 @@ type auditAccumulator struct {
 	simulation          reportSimulation
 	blockRules          map[string]int
 	sweep               map[string]*simulationTally
+	candidates          []*candidateTally
+	daily               map[string]*reportDailyBlock
 }
 
 func newAuditAccumulator(opts reportOptions) *auditAccumulator {
@@ -195,8 +279,19 @@ func newAuditAccumulator(opts reportOptions) *auditAccumulator {
 	}
 	if opts.simulate {
 		a.simulation = reportSimulation{MinSeverity: opts.minSeverity, BlockRules: opts.blockRules}
+		a.daily = make(map[string]*reportDailyBlock)
 		for _, min := range simulationThresholds {
 			a.sweep[min] = &simulationTally{blockRules: make(map[string]int)}
+		}
+		for _, rules := range opts.candidateBlockRules {
+			candidate := &candidateTally{
+				blockRules: rules,
+				sweep:      make(map[string]*candidateThresholdTally, len(simulationThresholds)),
+			}
+			for _, min := range simulationThresholds {
+				candidate.sweep[min] = &candidateThresholdTally{}
+			}
+			a.candidates = append(a.candidates, candidate)
 		}
 	}
 	return a
@@ -215,11 +310,26 @@ func (a *auditAccumulator) add(r io.Reader) error {
 			a.malformed++
 			continue
 		}
+		var eventTime time.Time
+		var hasTime bool
+		if a.opts.hasTimeFilter() || a.opts.simulate {
+			eventTime, hasTime = parseAuditEventTime(e.Time)
+		}
+		if a.opts.hasTimeFilter() {
+			if !hasTime || (!a.opts.since.IsZero() && eventTime.Before(a.opts.since)) || (!a.opts.until.IsZero() && eventTime.After(a.opts.until)) {
+				continue
+			}
+		}
 		a.events++
 		if !e.Scanned {
 			continue
 		}
 		a.scanned++
+		for _, f := range e.FindingDetails {
+			if strings.TrimSpace(f.RuleID) == "" {
+				a.emptyRuleIDFindings++
+			}
+		}
 		ids := splitRules(e.Rules)
 		for _, id := range ids {
 			a.ruleCounts[id]++
@@ -238,6 +348,19 @@ func (a *auditAccumulator) add(r io.Reader) error {
 			a.clean++
 		case string(verdict.StatusSuspicious):
 			a.suspicious++
+			var day *reportDailyBlock
+			if hasTime && a.opts.simulate {
+				key := eventTime.UTC().Format("2006-01-02")
+				day = a.daily[key]
+				if day == nil {
+					day = &reportDailyBlock{Date: key}
+					a.daily[key] = day
+				}
+				day.Suspicious++
+				if e.Decision == policy.DecisionReject {
+					day.Rejected++
+				}
+			}
 			for _, id := range ids {
 				a.rules[id]++
 			}
@@ -250,6 +373,9 @@ func (a *auditAccumulator) add(r io.Reader) error {
 				blocked, unknown, blockRules := wouldBlock(e, a.opts)
 				if blocked {
 					a.simulation.WouldBlock++
+					if day != nil {
+						day.WouldBlock++
+					}
 					for _, id := range blockRules {
 						a.blockRules[id]++
 					}
@@ -271,6 +397,19 @@ func (a *auditAccumulator) add(r io.Reader) error {
 					if unknown {
 						tally.unknown++
 					}
+					for _, candidate := range a.candidates {
+						opts := opts
+						opts.blockRules = candidate.blockRules
+						candidateBlocked, _, _ := wouldBlock(e, opts)
+						if !candidateBlocked {
+							continue
+						}
+						candTally := candidate.sweep[min]
+						candTally.wouldBlock++
+						if !blocked {
+							candTally.extra++
+						}
+					}
 				}
 			}
 		case string(verdict.StatusUnavailable):
@@ -282,15 +421,16 @@ func (a *auditAccumulator) add(r io.Reader) error {
 
 func (a *auditAccumulator) report() auditReport {
 	report := auditReport{
-		Events:        a.events,
-		Scanned:       a.scanned,
-		Clean:         a.clean,
-		Suspicious:    a.suspicious,
-		Unavailable:   a.unavailable,
-		Malformed:     a.malformed,
-		TopRules:      topCounts(a.rules),
-		RuleCounts:    sortedCounts(a.ruleCounts, 0),
-		TopRecipients: topCounts(a.recipients),
+		Events:              a.events,
+		Scanned:             a.scanned,
+		Clean:               a.clean,
+		Suspicious:          a.suspicious,
+		Unavailable:         a.unavailable,
+		Malformed:           a.malformed,
+		EmptyRuleIDFindings: a.emptyRuleIDFindings,
+		TopRules:            topCounts(a.rules),
+		RuleCounts:          sortedCounts(a.ruleCounts, 0),
+		TopRecipients:       topCounts(a.recipients),
 	}
 	if len(a.scoreRanges) > 0 {
 		report.ScoreRanges = a.scoreRanges
@@ -309,6 +449,28 @@ func (a *auditAccumulator) report() auditReport {
 				WouldBlockRules: topCounts(tally.blockRules),
 				UnknownSeverity: tally.unknown,
 			})
+		}
+		for _, candidate := range a.candidates {
+			impact := reportCandidateRules{BlockRules: append([]string{}, candidate.blockRules...)}
+			for _, min := range simulationThresholds {
+				tally := candidate.sweep[min]
+				impact.Thresholds = append(impact.Thresholds, reportCandidateThreshold{
+					MinSeverity:     min,
+					WouldBlock:      tally.wouldBlock,
+					ExtraWouldBlock: tally.extra,
+				})
+			}
+			sim.CandidateBlockRules = append(sim.CandidateBlockRules, impact)
+		}
+		if len(a.daily) > 0 {
+			dates := make([]string, 0, len(a.daily))
+			for date := range a.daily {
+				dates = append(dates, date)
+			}
+			sort.Strings(dates)
+			for _, date := range dates {
+				sim.DailyBlockTrend = append(sim.DailyBlockTrend, *a.daily[date])
+			}
 		}
 		report.Simulation = &sim
 	}
@@ -476,6 +638,33 @@ func wouldBlock(e telemetry.AuditEvent, opts reportOptions) (blocked bool, unkno
 	default:
 		return false, true, nil
 	}
+}
+
+func (o reportOptions) hasTimeFilter() bool {
+	return !o.since.IsZero() || !o.until.IsZero()
+}
+
+func parseAuditEventTime(value string) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(value))
+	return t, err == nil
+}
+
+func parseReportTime(value string, endOfDay bool) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, fmt.Errorf("must not be empty")
+	}
+	if t, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return t, nil
+	}
+	t, err := time.Parse("2006-01-02", value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("must be RFC3339 or YYYY-MM-DD, got %q", value)
+	}
+	if endOfDay {
+		t = time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 999999999, time.UTC)
+	}
+	return t, nil
 }
 
 func uniqueStrings(values []string) []string {
