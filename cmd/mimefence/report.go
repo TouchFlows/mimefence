@@ -23,18 +23,28 @@ type countEntry struct {
 	Count int    `json:"count"`
 }
 
+// scoreRange is the count and range of one raw classifier score over scanned
+// mail that recorded that score.
+type scoreRange struct {
+	Count int     `json:"count"`
+	Min   float64 `json:"min"`
+	Max   float64 `json:"max"`
+}
+
 // auditReport summarizes an audit log to show the impact of switching from
 // shadow mode to an enforcing mode.
 type auditReport struct {
-	Path          string       `json:"path"`
-	Events        int          `json:"events"`
-	Scanned       int          `json:"scanned"`
-	Clean         int          `json:"clean"`
-	Suspicious    int          `json:"suspicious"`
-	Unavailable   int          `json:"unavailable"`
-	Malformed     int          `json:"malformed"`
-	TopRules      []countEntry `json:"top_rules,omitempty"`
-	TopRecipients []countEntry `json:"top_recipients,omitempty"`
+	Path          string                `json:"path"`
+	Events        int                   `json:"events"`
+	Scanned       int                   `json:"scanned"`
+	Clean         int                   `json:"clean"`
+	Suspicious    int                   `json:"suspicious"`
+	Unavailable   int                   `json:"unavailable"`
+	Malformed     int                   `json:"malformed"`
+	TopRules      []countEntry          `json:"top_rules,omitempty"`
+	RuleCounts    []countEntry          `json:"rule_counts,omitempty"`
+	ScoreRanges   map[string]scoreRange `json:"score_ranges,omitempty"`
+	TopRecipients []countEntry          `json:"top_recipients,omitempty"`
 }
 
 const maxReportItems = 10
@@ -78,12 +88,14 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	return 0
 }
 
-// summarizeAuditLog reads JSON-line audit events and counts statuses and the
-// rules and recipients behind suspicious mail. Bad lines are skipped and
-// counted.
+// summarizeAuditLog reads JSON-line audit events and counts statuses, the
+// rules behind suspicious mail, rule hits over all scanned mail, raw classifier
+// score ranges and recipients. Bad lines are skipped and counted.
 func summarizeAuditLog(r io.Reader) (auditReport, error) {
 	report := auditReport{}
 	rules := make(map[string]int)
+	ruleCounts := make(map[string]int)
+	scoreRanges := make(map[string]scoreRange)
 	recipients := make(map[string]int)
 
 	sc := bufio.NewScanner(r)
@@ -103,15 +115,32 @@ func summarizeAuditLog(r io.Reader) (auditReport, error) {
 			continue
 		}
 		report.Scanned++
+		ids := splitRules(e.Rules)
+		for _, id := range ids {
+			ruleCounts[id]++
+		}
+		for name, score := range e.Scores {
+			r, ok := scoreRanges[name]
+			if !ok {
+				scoreRanges[name] = scoreRange{Count: 1, Min: score, Max: score}
+				continue
+			}
+			r.Count++
+			if score < r.Min {
+				r.Min = score
+			}
+			if score > r.Max {
+				r.Max = score
+			}
+			scoreRanges[name] = r
+		}
 		switch e.Status {
 		case string(verdict.StatusClean):
 			report.Clean++
 		case string(verdict.StatusSuspicious):
 			report.Suspicious++
-			for _, id := range strings.Split(e.Rules, ",") {
-				if id = strings.TrimSpace(id); id != "" {
-					rules[id]++
-				}
+			for _, id := range ids {
+				rules[id]++
 			}
 			for _, rcpt := range e.Recipients {
 				if rcpt = strings.TrimSpace(rcpt); rcpt != "" {
@@ -126,11 +155,29 @@ func summarizeAuditLog(r io.Reader) (auditReport, error) {
 		return auditReport{}, err
 	}
 	report.TopRules = topCounts(rules)
+	report.RuleCounts = sortedCounts(ruleCounts, 0)
+	if len(scoreRanges) > 0 {
+		report.ScoreRanges = scoreRanges
+	}
 	report.TopRecipients = topCounts(recipients)
 	return report, nil
 }
 
+func splitRules(value string) []string {
+	var ids []string
+	for _, id := range strings.Split(value, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func topCounts(counts map[string]int) []countEntry {
+	return sortedCounts(counts, maxReportItems)
+}
+
+func sortedCounts(counts map[string]int, limit int) []countEntry {
 	out := make([]countEntry, 0, len(counts))
 	for key, count := range counts {
 		out = append(out, countEntry{Key: key, Count: count})
@@ -141,8 +188,8 @@ func topCounts(counts map[string]int) []countEntry {
 		}
 		return out[i].Key < out[j].Key
 	})
-	if len(out) > maxReportItems {
-		out = out[:maxReportItems]
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return out
 }

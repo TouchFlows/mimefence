@@ -36,9 +36,39 @@ func TestSummarizeAuditLog(t *testing.T) {
 	}
 }
 
+func TestSummarizeAuditLogScoresAndRuleCounts(t *testing.T) {
+	input := strings.Join([]string{
+		`{"scanned":true,"status":"clean","scores":{"attack":-5.25,"harmful":-8.5}}`,
+		`{"scanned":true,"status":"suspicious","rules":"CLF-001","scores":{"attack":7.5,"harmful":-7.5}}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-001, CLF-001","scores":{"attack":3.0,"harmful":-1.0}}`,
+		`{"scanned":true,"status":"suspicious","rules":"CLF-001"}`,
+		`{"scanned":true,"status":"unavailable"}`,
+		`{"scanned":false,"status":"clean","rules":"CLF-001","scores":{"attack":99,"harmful":99}}`,
+	}, "\n")
+
+	report, err := summarizeAuditLog(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	if report.Scanned != 5 || report.Clean != 1 || report.Suspicious != 3 || report.Unavailable != 1 {
+		t.Fatalf("counts = %+v", report)
+	}
+	if len(report.RuleCounts) != 2 || report.RuleCounts[0] != (countEntry{Key: "CLF-001", Count: 3}) || report.RuleCounts[1] != (countEntry{Key: "PI-001", Count: 1}) {
+		t.Fatalf("rule counts = %+v", report.RuleCounts)
+	}
+	attack := report.ScoreRanges["attack"]
+	if attack.Count != 3 || attack.Min != -5.25 || attack.Max != 7.5 {
+		t.Fatalf("attack range = %+v", attack)
+	}
+	harmful := report.ScoreRanges["harmful"]
+	if harmful.Count != 3 || harmful.Min != -8.5 || harmful.Max != -1.0 {
+		t.Fatalf("harmful range = %+v", harmful)
+	}
+}
+
 func TestReportCommand(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	data := `{"scanned":true,"status":"suspicious","rules":"PI-001","recipients":["user@example.org"],"decision":"continue"}` + "\n"
+	data := `{"scanned":true,"status":"suspicious","rules":"PI-001","recipients":["user@example.org"],"scores":{"attack":2.5,"harmful":-1.5},"decision":"continue"}` + "\n"
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +83,12 @@ func TestReportCommand(t *testing.T) {
 	}
 	if report.Path != path || report.Suspicious != 1 || report.Events != 1 {
 		t.Fatalf("report = %+v", report)
+	}
+	if len(report.RuleCounts) != 1 || report.RuleCounts[0] != (countEntry{Key: "PI-001", Count: 1}) {
+		t.Fatalf("rule counts = %+v", report.RuleCounts)
+	}
+	if r := report.ScoreRanges["attack"]; r.Count != 1 || r.Min != 2.5 || r.Max != 2.5 {
+		t.Fatalf("attack range = %+v", r)
 	}
 }
 
