@@ -681,7 +681,7 @@ func (s *session) run(ctx context.Context) error {
 					s.writeBody(data)
 				} else {
 					s.headers = nil
-					s.body.Reset()
+					s.body = bytes.Buffer{}
 					s.closeBodyFile()
 				}
 			}
@@ -1151,7 +1151,7 @@ func (s *session) writeBody(data []byte) {
 		if err != nil {
 			s.server.cfg.Logf("create body spill file: %v", err)
 			s.tooLarge = true
-			s.body.Reset()
+			s.body = bytes.Buffer{}
 			return
 		}
 		s.bodyFile = f
@@ -1161,7 +1161,7 @@ func (s *session) writeBody(data []byte) {
 				s.spillFailed(err)
 				return
 			}
-			s.body.Reset()
+			s.body = bytes.Buffer{}
 		}
 	}
 	if _, err := s.bodyFile.Write(data); err != nil {
@@ -1173,7 +1173,7 @@ func (s *session) spillFailed(err error) {
 	s.server.cfg.Logf("write body spill file: %v", err)
 	s.tooLarge = true
 	s.closeBodyFile()
-	s.body.Reset()
+	s.body = bytes.Buffer{}
 }
 
 func (s *session) closeBodyFile() {
@@ -1198,11 +1198,15 @@ func (s *session) rawMessage() ([]byte, error) {
 	b.WriteString("\r\n")
 	if s.bodyFile != nil {
 		if _, err := s.bodyFile.Seek(0, io.SeekStart); err != nil {
+			s.closeBodyFile()
 			return nil, fmt.Errorf("read body spill file: %w", err)
 		}
 		if _, err := io.Copy(&b, s.bodyFile); err != nil {
+			s.closeBodyFile()
 			return nil, fmt.Errorf("read body spill file: %w", err)
 		}
+		// The spill file is no longer needed once its contents are in memory.
+		s.closeBodyFile()
 		return b.Bytes(), nil
 	}
 	b.Write(s.body.Bytes())
@@ -1214,7 +1218,7 @@ func (s *session) resetMessage() {
 	s.reserved = make(map[string]reservedHeader)
 	s.reservedTracked = 0
 	s.reservedOverflow = false
-	s.body.Reset()
+	s.body = bytes.Buffer{}
 	s.closeBodyFile()
 	s.buffered = 0
 	s.tooLarge = false
