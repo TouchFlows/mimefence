@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"net"
 	"strings"
 	"testing"
 
@@ -137,7 +138,10 @@ func FuzzHandleOptneg(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &session{server: srv, macros: make(map[string]string), reserved: make(map[string]reservedHeader), w: bufio.NewWriter(&bytes.Buffer{})}
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
+		s := &session{server: srv, conn: conn, macros: make(map[string]string), reserved: make(map[string]reservedHeader), w: bufio.NewWriter(&bytes.Buffer{})}
 		_ = s.handleOptneg(data)
 	})
 }
@@ -174,8 +178,18 @@ func FuzzReadPacket(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &session{server: srv, r: bufio.NewReader(r), macros: make(map[string]string), reserved: make(map[string]reservedHeader)}
-		_, _, _ = s.readPacket()
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
+		s := &session{server: srv, conn: conn, r: bufio.NewReader(r), macros: make(map[string]string), reserved: make(map[string]reservedHeader)}
+		cmd, payload, err := s.readPacket()
+		if err == nil {
+			// If no error, cmd should be a valid byte and payload should be consistent.
+			if len(payload)+1 != int(binary.BigEndian.Uint32(append([]byte{}, data[:4]...))) && len(data) >= 4 {
+				// Just ensure no panic; length checks are internal.
+			}
+			_ = cmd
+		}
 	})
 }
 

@@ -15,6 +15,9 @@
     "socket": "/var/spool/postfix/mimefence/mimefence.sock",
     "mode": "shadow",
     "scan_timeout": "30s",
+    "read_timeout": "5s",
+    "write_timeout": "5s",
+    "idle_timeout": "5m",
     "max_message_bytes": 67108864,
     "max_connections": 64
   }

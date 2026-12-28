@@ -20,6 +20,31 @@ import (
 
 const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--connection-timeout duration] [--unavailable-action continue|tempfail] [--audit-log path] [--audit-redact-recipients] [--metrics-addr addr] [--block-min-severity medium|high] [--block-rules ids] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
 
+func parseConnectionTimeouts(readRaw, idleRaw, writeRaw string) (time.Duration, time.Duration, time.Duration, error) {
+	readTimeout, err := time.ParseDuration(readRaw)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("milter read_timeout: %w", err)
+	}
+	if readTimeout <= 0 {
+		return 0, 0, 0, fmt.Errorf("milter read_timeout must be > 0, got %s", readRaw)
+	}
+	idleTimeout, err := time.ParseDuration(idleRaw)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("milter idle_timeout: %w", err)
+	}
+	if idleTimeout <= 0 {
+		return 0, 0, 0, fmt.Errorf("milter idle_timeout must be > 0, got %s", idleRaw)
+	}
+	writeTimeout, err := time.ParseDuration(writeRaw)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("milter write_timeout: %w", err)
+	}
+	if writeTimeout <= 0 {
+		return 0, 0, 0, fmt.Errorf("milter write_timeout must be > 0, got %s", writeRaw)
+	}
+	return readTimeout, idleTimeout, writeTimeout, nil
+}
+
 func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("milter", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -89,6 +114,11 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	if scanTimeout <= 0 {
 		fmt.Fprintf(stderr, "mimefence: config: milter scan_timeout must be > 0, got %s\n", cfg.Milter.ScanTimeout)
+		return 2
+	}
+	readTimeout, idleTimeout, writeTimeout, err := parseConnectionTimeouts(cfg.Milter.ReadTimeout, cfg.Milter.IdleTimeout, cfg.Milter.WriteTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "mimefence: config: %v\n", err)
 		return 2
 	}
 	if set["unavailable-action"] {
@@ -207,6 +237,9 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 			return out
 		}(),
 		ScanTimeout:       scanTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
+		WriteTimeout:      writeTimeout,
 		MaxMessageBytes:   cfg.Milter.MaxMessageBytes,
 		MaxConnections:    cfg.Milter.MaxConnections,
 		ConnectionTimeout: connectionTimeout,
@@ -248,6 +281,9 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		if !set["scan-timeout"] {
 			next.Milter.ScanTimeout = fresh.Milter.ScanTimeout
 		}
+		next.Milter.ReadTimeout = fresh.Milter.ReadTimeout
+		next.Milter.IdleTimeout = fresh.Milter.IdleTimeout
+		next.Milter.WriteTimeout = fresh.Milter.WriteTimeout
 		if !set["max-message-bytes"] {
 			next.Milter.MaxMessageBytes = fresh.Milter.MaxMessageBytes
 		}
@@ -270,12 +306,17 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		timeout, err := time.ParseDuration(next.Milter.ScanTimeout)
 		if err != nil || timeout <= 0 {
 			logger.Printf("reload config: milter scan_timeout must be > 0, got %q", next.Milter.ScanTimeout)
+		} else if readTimeout, idleTimeout, writeTimeout, err := parseConnectionTimeouts(next.Milter.ReadTimeout, next.Milter.IdleTimeout, next.Milter.WriteTimeout); err != nil {
+			logger.Printf("reload config: %v", err)
 		} else if connTimeout, err := time.ParseDuration(next.Milter.ConnectionTimeout); err != nil || connTimeout <= 0 {
 			logger.Printf("reload config: milter connection_timeout must be > 0, got %q", next.Milter.ConnectionTimeout)
 		} else {
 			out := milter.Config{
 				Mode:              next.Milter.Mode,
 				ScanTimeout:       timeout,
+				ReadTimeout:       readTimeout,
+				IdleTimeout:       idleTimeout,
+				WriteTimeout:      writeTimeout,
 				MaxMessageBytes:   next.Milter.MaxMessageBytes,
 				MaxConnections:    next.Milter.MaxConnections,
 				ConnectionTimeout: connTimeout,

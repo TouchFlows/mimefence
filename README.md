@@ -99,7 +99,11 @@ mimefence milter [--config path] [--socket path] [--mode shadow]
 matching `milter` fields. Defaults are
 `/var/spool/postfix/mimefence/mimefence.sock`, `shadow`, `30s`,
 `67108864` bytes (64 MiB), `64` connections, a `2m` connection timeout and
-`continue` for unavailable scans. `--mode` accepts `shadow`, `enforce` or
+`continue` for unavailable scans. `milter.read_timeout` (default `5s`) bounds
+one Milter packet, `milter.write_timeout` (default `5s`) bounds one Milter
+response, and `milter.idle_timeout` (default `5m`) bounds the wait for the next
+packet on a connection. `milter.connection_timeout` (default `2m`) also caps
+those read and write waits. `--mode` accepts `shadow`, `enforce` or
 `quarantine`. The classifier flags match `mimefence scan`.
 `--audit-log` (or `milter.audit_log`) writes one JSON line per handled
 message with queue ID, recipients, mode, status, findings, rule IDs and
@@ -126,9 +130,10 @@ content. An empty value disables it.
   that cannot build the new classifier keeps the old one and logs the error.
   `packaging/logrotate/mimefence-audit` rotates `/var/log/mimefence/audit.jsonl`
   and sends the reload signal.
-- Connection timeout: `milter.connection_timeout` (default `2m`) sets the
-  idle read and write deadline for each Milter packet, so a slow client cannot
-  hold a connection slot forever.
+- Connection timeout: `milter.connection_timeout` (default `2m`) sets a cap
+  on the idle read and write deadline for each Milter packet, so a slow client
+  cannot hold a connection slot forever. `read_timeout`, `write_timeout` and
+  `idle_timeout` apply when they are shorter.
 - Unavailable action: `milter.unavailable_action` is `continue` (default,
   fail-open) or `tempfail`. With `tempfail`, external mail whose scan is
   unavailable gets a Milter tempfail response, so Postfix defers it. Mail that
@@ -187,8 +192,14 @@ Behavior:
 - If `max_connections` connections are active, a new connection is closed at
   once. With Postfix `milter_default_action = accept`, delivery continues
   without MIMEFence headers. An existing connection keeps working.
-- A value of `0` for `max_message_bytes` or `max_connections` means use the
-  default. Negative values are rejected.
+- A connection closes when no packet starts within `idle_timeout`, when a
+  started packet does not arrive within `read_timeout`, or when a response
+  cannot be sent within `write_timeout`. Closing frees the connection slot.
+  Send `SIGHUP` to reload the timeouts.
+- An omitted `read_timeout`, `write_timeout` or `idle_timeout` uses the default.
+  A value of `0`
+  for `max_message_bytes` or `max_connections` means use the default. Negative
+  values are rejected.
 - It never adds, removes or changes `ARC-*` headers, signed headers such as
   `DKIM-Signature`, or body content.
 
