@@ -181,8 +181,14 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		BlockMinSeverity: cfg.Milter.BlockMinSeverity,
 		BlockRules:       cfg.Milter.BlockRules,
 		Scan:             milter.Scanner(opts),
-		Logf:             logger.Printf,
-		AuditLog:         auditLog,
+		Ready: func() {
+			if err := sdNotify("READY=1"); err != nil {
+				logger.Printf("systemd notify: %v", err)
+			}
+			logger.Printf("listening on %s (mode=%s)", cfg.Milter.Socket, cfg.Milter.Mode)
+		},
+		Logf:     logger.Printf,
+		AuditLog: auditLog,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
@@ -278,7 +284,6 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		}()
 		logger.Printf("serving metrics on %s/metrics", addr)
 	}
-	logger.Printf("listening on %s (mode=%s)", cfg.Milter.Socket, cfg.Milter.Mode)
 	if err := srv.Run(ctx); err != nil {
 		fmt.Fprintf(stderr, "mimefence: milter: %v\n", err)
 		return 2

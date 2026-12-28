@@ -98,6 +98,9 @@ type Config struct {
 	MaxConnections int
 	// Scan is the inspection function. A nil Scan returns unavailable.
 	Scan ScanFunc
+	// Ready is called once the socket is listening. It is used to notify
+	// systemd (sd_notify) that the service can accept connections.
+	Ready func()
 	// Logf receives safe operational logs. Message content is never logged.
 	Logf func(format string, args ...any)
 	// BlockMinSeverity is the minimum finding severity that blocks mail in
@@ -295,6 +298,9 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 	defer os.Remove(s.cfg.Socket)
+	if s.cfg.Ready != nil {
+		s.cfg.Ready()
+	}
 	return s.Serve(ctx, ln)
 }
 
