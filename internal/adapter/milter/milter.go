@@ -61,12 +61,13 @@ const (
 	actionAddHeaders    = 0x00000001
 	actionChangeHeaders = 0x00000010
 
-	defaultScanTimeout = 30 * time.Second
-	defaultReadTimeout = 5 * time.Second
-	defaultIdleTimeout = 5 * time.Minute
-	maxPacketSize      = 1 << 20
-	maxReservedHeaders = 64
-	maxReservedNames   = 16
+	defaultScanTimeout  = 30 * time.Second
+	defaultReadTimeout  = 5 * time.Second
+	defaultWriteTimeout = 5 * time.Second
+	defaultIdleTimeout  = 5 * time.Minute
+	maxPacketSize       = 1 << 20
+	maxReservedHeaders  = 64
+	maxReservedNames    = 16
 	// bodySpillThreshold is the buffered body size after which the body is
 	// moved to a temp file instead of staying in memory.
 	bodySpillThreshold = 1 << 20
@@ -96,6 +97,8 @@ type Config struct {
 	// IdleTimeout bounds the wait for the first byte of the next packet on a
 	// connection. Zero uses 5m.
 	IdleTimeout time.Duration
+	// WriteTimeout bounds the time to send one Milter response. Zero uses 5s.
+	WriteTimeout time.Duration
 	// MaxMessageBytes bounds buffered message bytes. Zero uses 64 MiB.
 	MaxMessageBytes int
 	// MaxConnections bounds concurrent Milter connections. Zero uses 64.
@@ -133,6 +136,7 @@ type runtimeConfig struct {
 	recipientPolicies []policy.RecipientRule
 	scanTimeout       time.Duration
 	readTimeout       time.Duration
+	writeTimeout      time.Duration
 	idleTimeout       time.Duration
 	maxMessageBytes   int
 	maxConnections    int
@@ -146,6 +150,7 @@ func runtimeFrom(cfg Config) *runtimeConfig {
 		recipientPolicies: append([]policy.RecipientRule(nil), cfg.RecipientPolicies...),
 		scanTimeout:       cfg.ScanTimeout,
 		readTimeout:       cfg.ReadTimeout,
+		writeTimeout:      cfg.WriteTimeout,
 		idleTimeout:       cfg.IdleTimeout,
 		maxMessageBytes:   cfg.MaxMessageBytes,
 		maxConnections:    cfg.MaxConnections,
@@ -267,6 +272,12 @@ func normalizeConfig(cfg *Config) error {
 	}
 	if cfg.IdleTimeout == 0 {
 		cfg.IdleTimeout = defaultIdleTimeout
+	}
+	if cfg.WriteTimeout < 0 {
+		return fmt.Errorf("write timeout must be > 0, got %s", cfg.WriteTimeout)
+	}
+	if cfg.WriteTimeout == 0 {
+		cfg.WriteTimeout = defaultWriteTimeout
 	}
 	if cfg.MaxMessageBytes < 0 {
 		return fmt.Errorf("max message bytes must be > 0, got %d", cfg.MaxMessageBytes)
@@ -448,8 +459,9 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 }
 
 var (
-	errIdleTimeout = errors.New("idle timeout")
-	errReadTimeout = errors.New("read timeout")
+	errIdleTimeout  = errors.New("idle timeout")
+	errReadTimeout  = errors.New("read timeout")
+	errWriteTimeout = errors.New("write timeout")
 )
 
 func isNormalClose(err error) bool {
@@ -458,7 +470,8 @@ func isNormalClose(err error) bool {
 		errors.Is(err, syscall.ECONNRESET) ||
 		errors.Is(err, syscall.EPIPE) ||
 		errors.Is(err, errIdleTimeout) ||
-		errors.Is(err, errReadTimeout)
+		errors.Is(err, errReadTimeout) ||
+		errors.Is(err, errWriteTimeout)
 }
 
 type header struct {
@@ -610,16 +623,38 @@ func isTimeout(err error) bool {
 }
 
 func (s *session) writePacket(cmd byte, data []byte) error {
+	rt := s.server.runtime()
+	if err := s.conn.SetWriteDeadline(time.Now().Add(rt.writeTimeout)); err != nil {
+		return err
+	}
 	var hdr [5]byte
 	binary.BigEndian.PutUint32(hdr[:4], uint32(len(data)+1))
 	hdr[4] = cmd
 	if _, err := s.w.Write(hdr[:]); err != nil {
-		return err
+		return wrapWriteTimeout(err, rt.writeTimeout)
 	}
 	if len(data) > 0 {
 		if _, err := s.w.Write(data); err != nil {
-			return err
+			return wrapWriteTimeout(err, rt.writeTimeout)
 		}
+	}
+	return nil
+}
+
+func wrapWriteTimeout(err error, timeout time.Duration) error {
+	if isTimeout(err) {
+		return fmt.Errorf("%w after %s", errWriteTimeout, timeout)
+	}
+	return err
+}
+
+func (s *session) flush() error {
+	rt := s.server.runtime()
+	if err := s.conn.SetWriteDeadline(time.Now().Add(rt.writeTimeout)); err != nil {
+		return err
+	}
+	if err := s.w.Flush(); err != nil {
+		return wrapWriteTimeout(err, rt.writeTimeout)
 	}
 	return nil
 }
@@ -628,7 +663,7 @@ func (s *session) respondContinue() error {
 	if err := s.writePacket(respContinue, nil); err != nil {
 		return err
 	}
-	return s.w.Flush()
+	return s.flush()
 }
 
 func (s *session) handleOptneg(data []byte) error {
@@ -652,7 +687,7 @@ func (s *session) handleOptneg(data []byte) error {
 	if err := s.writePacket(respOptneg, payload[:]); err != nil {
 		return err
 	}
-	return s.w.Flush()
+	return s.flush()
 }
 
 func (s *session) handleMacro(data []byte) {
@@ -846,7 +881,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	}
 	s.server.cfg.AuditLog(event)
 
-	if err := s.w.Flush(); err != nil {
+	if err := s.flush(); err != nil {
 		return err
 	}
 

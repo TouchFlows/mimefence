@@ -136,7 +136,10 @@ func FuzzHandleOptneg(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &session{server: srv, macros: make(map[string]string), reserved: make(map[string]reservedHeader), w: bufio.NewWriter(&bytes.Buffer{})}
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
+		s := &session{server: srv, conn: conn, macros: make(map[string]string), reserved: make(map[string]reservedHeader), w: bufio.NewWriter(&bytes.Buffer{})}
 		_ = s.handleOptneg(data)
 	})
 }

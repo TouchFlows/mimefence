@@ -1,16 +1,22 @@
 package milter
 
 import (
+	"bufio"
+	"context"
+	"encoding/binary"
 	"fmt"
+	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/TouchFlows/mimefence/internal/policy"
+	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
 func TestConnectionTimeoutDefaultsAndValidation(t *testing.T) {
-	for _, cfg := range []Config{{ReadTimeout: -1}, {IdleTimeout: -1}} {
+	for _, cfg := range []Config{{ReadTimeout: -1}, {IdleTimeout: -1}, {WriteTimeout: -1}} {
 		if _, err := New(cfg); err == nil {
 			t.Fatalf("New(%+v) accepted negative timeout", cfg)
 		}
@@ -19,15 +25,15 @@ func TestConnectionTimeoutDefaultsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if srv.cfg.ReadTimeout != defaultReadTimeout || srv.cfg.IdleTimeout != defaultIdleTimeout {
-		t.Fatalf("timeout defaults = read %s idle %s", srv.cfg.ReadTimeout, srv.cfg.IdleTimeout)
+	if srv.cfg.ReadTimeout != defaultReadTimeout || srv.cfg.IdleTimeout != defaultIdleTimeout || srv.cfg.WriteTimeout != defaultWriteTimeout {
+		t.Fatalf("timeout defaults = read %s idle %s write %s", srv.cfg.ReadTimeout, srv.cfg.IdleTimeout, srv.cfg.WriteTimeout)
 	}
-	if err := srv.Update(Config{ReadTimeout: 2 * time.Second, IdleTimeout: time.Minute}); err != nil {
+	if err := srv.Update(Config{ReadTimeout: 2 * time.Second, IdleTimeout: time.Minute, WriteTimeout: 3 * time.Second}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	rt := srv.runtime()
-	if rt.readTimeout != 2*time.Second || rt.idleTimeout != time.Minute {
-		t.Fatalf("runtime timeouts = read %s idle %s", rt.readTimeout, rt.idleTimeout)
+	if rt.readTimeout != 2*time.Second || rt.idleTimeout != time.Minute || rt.writeTimeout != 3*time.Second {
+		t.Fatalf("runtime timeouts = read %s idle %s write %s", rt.readTimeout, rt.idleTimeout, rt.writeTimeout)
 	}
 	if err := srv.Update(Config{IdleTimeout: -1}); err == nil {
 		t.Fatal("Update accepted a negative idle timeout")
@@ -173,6 +179,115 @@ func closeStalledConnection(t *testing.T, cfg Config, payload []byte) []string {
 			return logs
 		}
 	}
+}
+
+func TestWriteTimeoutFreesConnectionSlot(t *testing.T) {
+	ln := newPipeListener()
+	logCh := make(chan string, 16)
+	srv, err := New(Config{
+		MaxConnections: 1,
+		WriteTimeout:   100 * time.Millisecond,
+		IdleTimeout:    10 * time.Second,
+		ReadTimeout:    10 * time.Second,
+		Scan:           func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+		Logf: func(format string, args ...any) {
+			if strings.Contains(format, "milter connection error") {
+				logCh <- fmt.Sprintf(format, args...)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Serve: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("milter server did not stop")
+		}
+	})
+
+	serverConn, clientConn := net.Pipe()
+	defer clientConn.Close()
+	ln.conns <- serverConn
+	if err := clientConn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clientConn.Write(optnegPacket()); err != nil {
+		t.Fatalf("write optneg request: %v", err)
+	}
+	// Do not read the optneg response, so the server write blocks.
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		sconn, cconn := net.Pipe()
+		if err := cconn.SetDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		ln.conns <- sconn
+		c := &testClient{t: t, conn: cconn, r: bufio.NewReader(cconn)}
+		err := c.handshakeErr()
+		cconn.Close()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("connection slot not freed after write timeout: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	select {
+	case line := <-logCh:
+		t.Fatalf("write timeout logged: %s", line)
+	default:
+	}
+}
+
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newPipeListener() *pipeListener {
+	return &pipeListener{conns: make(chan net.Conn, 4), closed: make(chan struct{})}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr {
+	return &net.UnixAddr{Name: "pipe", Net: "unix"}
+}
+
+func optnegPacket() []byte {
+	var data [12]byte
+	binary.BigEndian.PutUint32(data[0:4], version)
+	binary.BigEndian.PutUint32(data[4:8], actionAddHeaders|actionChangeHeaders)
+	buf := make([]byte, 5+len(data))
+	binary.BigEndian.PutUint32(buf[:4], uint32(1+len(data)))
+	buf[4] = cmdOptneg
+	copy(buf[5:], data[:])
+	return buf
 }
 
 func dialUntilSlotFrees(t *testing.T, sock string, limit time.Duration) *testClient {

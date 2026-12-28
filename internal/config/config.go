@@ -29,13 +29,15 @@ type RecipientPolicy struct {
 
 // MilterConfig configures the Postfix Milter adapter. Mode is shadow, enforce or quarantine.
 // ScanTimeout is a duration string that bounds one whole scan. ReadTimeout
-// bounds one Milter packet, and IdleTimeout bounds the wait for the next packet.
+// bounds one Milter packet, WriteTimeout bounds one Milter response, and
+// IdleTimeout bounds the wait for the next packet.
 type MilterConfig struct {
 	Socket                string            `json:"socket"`
 	Mode                  string            `json:"mode"`
 	RecipientPolicies     []RecipientPolicy `json:"recipient_policies"`
 	ScanTimeout           string            `json:"scan_timeout"`
 	ReadTimeout           string            `json:"read_timeout"`
+	WriteTimeout          string            `json:"write_timeout"`
 	IdleTimeout           string            `json:"idle_timeout"`
 	MaxMessageBytes       int               `json:"max_message_bytes"`
 	MaxConnections        int               `json:"max_connections"`
@@ -74,6 +76,7 @@ func Default() Config {
 			Mode:             policy.ModeShadow,
 			ScanTimeout:      "30s",
 			ReadTimeout:      "5s",
+			WriteTimeout:     "5s",
 			IdleTimeout:      "5m",
 			MaxMessageBytes:  policy.DefaultMilterMaxMessageBytes,
 			MaxConnections:   policy.DefaultMilterMaxConnections,
@@ -180,6 +183,7 @@ func Parse(data []byte) (Config, error) {
 		value string
 	}{
 		{"read_timeout", cfg.Milter.ReadTimeout},
+		{"write_timeout", cfg.Milter.WriteTimeout},
 		{"idle_timeout", cfg.Milter.IdleTimeout},
 	} {
 		d, err := time.ParseDuration(field.value)

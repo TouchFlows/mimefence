@@ -24,6 +24,7 @@ func TestServerUpdateSwapsRuntimeConfig(t *testing.T) {
 		},
 		ScanTimeout:     time.Second,
 		ReadTimeout:     2 * time.Second,
+		WriteTimeout:    3 * time.Second,
 		IdleTimeout:     time.Minute,
 		MaxMessageBytes: 1024,
 		MaxConnections:  2,
@@ -32,7 +33,7 @@ func TestServerUpdateSwapsRuntimeConfig(t *testing.T) {
 	}
 	rt := srv.runtime()
 	if rt.mode != policy.ModeEnforce || rt.blockMinSeverity != "high" || rt.scanTimeout != time.Second ||
-		rt.readTimeout != 2*time.Second || rt.idleTimeout != time.Minute ||
+		rt.readTimeout != 2*time.Second || rt.writeTimeout != 3*time.Second || rt.idleTimeout != time.Minute ||
 		rt.maxMessageBytes != 1024 || rt.maxConnections != 2 || len(rt.recipientPolicies) != 1 {
 		t.Fatalf("runtime = %+v", rt)
 	}
