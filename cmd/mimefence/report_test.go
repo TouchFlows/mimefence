@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"os"
@@ -39,6 +40,7 @@ func TestSummarizeAuditLog(t *testing.T) {
 func TestSummarizeAuditLogScoresAndRuleCounts(t *testing.T) {
 	input := strings.Join([]string{
 		`{"scanned":true,"status":"clean","scores":{"attack":-5.25,"harmful":-8.5}}`,
+		`{"scanned":true,"status":"clean","scores":{"attack":-2.75,"harmful":-6.5}}`,
 		`{"scanned":true,"status":"suspicious","rules":"CLF-001","scores":{"attack":7.5,"harmful":-7.5}}`,
 		`{"scanned":true,"status":"suspicious","rules":"PI-001, CLF-001","scores":{"attack":3.0,"harmful":-1.0}}`,
 		`{"scanned":true,"status":"suspicious","rules":"CLF-001"}`,
@@ -50,19 +52,36 @@ func TestSummarizeAuditLogScoresAndRuleCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("summarize: %v", err)
 	}
-	if report.Scanned != 5 || report.Clean != 1 || report.Suspicious != 3 || report.Unavailable != 1 {
+	if report.Scanned != 6 || report.Clean != 2 || report.Suspicious != 3 || report.Unavailable != 1 {
 		t.Fatalf("counts = %+v", report)
 	}
 	if len(report.RuleCounts) != 2 || report.RuleCounts[0] != (countEntry{Key: "CLF-001", Count: 3}) || report.RuleCounts[1] != (countEntry{Key: "PI-001", Count: 1}) {
 		t.Fatalf("rule counts = %+v", report.RuleCounts)
 	}
 	attack := report.ScoreRanges["attack"]
-	if attack.Count != 3 || attack.Min != -5.25 || attack.Max != 7.5 {
+	if attack.Count != 4 || attack.Min != -5.25 || attack.Max != 7.5 {
 		t.Fatalf("attack range = %+v", attack)
 	}
 	harmful := report.ScoreRanges["harmful"]
-	if harmful.Count != 3 || harmful.Min != -8.5 || harmful.Max != -1.0 {
+	if harmful.Count != 4 || harmful.Min != -8.5 || harmful.Max != -1.0 {
 		t.Fatalf("harmful range = %+v", harmful)
+	}
+	clean := report.ScoreRangesByStatus["clean"]
+	if got := clean["attack"]; got.Count != 2 || got.Min != -5.25 || got.Max != -2.75 {
+		t.Fatalf("clean attack range = %+v", got)
+	}
+	if got := clean["harmful"]; got.Count != 2 || got.Min != -8.5 || got.Max != -6.5 {
+		t.Fatalf("clean harmful range = %+v", got)
+	}
+	suspicious := report.ScoreRangesByStatus["suspicious"]
+	if got := suspicious["attack"]; got.Count != 2 || got.Min != 3.0 || got.Max != 7.5 {
+		t.Fatalf("suspicious attack range = %+v", got)
+	}
+	if got := suspicious["harmful"]; got.Count != 2 || got.Min != -7.5 || got.Max != -1.0 {
+		t.Fatalf("suspicious harmful range = %+v", got)
+	}
+	if _, ok := report.ScoreRangesByStatus["unavailable"]; ok {
+		t.Fatalf("unavailable status has ranges without scores: %+v", report.ScoreRangesByStatus)
 	}
 }
 
@@ -236,6 +255,110 @@ func TestReportCommandRejectsBadSimulationFlags(t *testing.T) {
 		if stdout.Len() != 0 {
 			t.Fatalf("args %v: stdout = %q, want empty", args, stdout.String())
 		}
+	}
+}
+
+func TestSummarizeAuditLogFilesReadsRotatedSiblings(t *testing.T) {
+	dir := t.TempDir()
+	active := filepath.Join(dir, "audit.jsonl")
+	writeAuditFile(t, active, `{"scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","finding_details":[{"rule_id":"PI-001","severity":"high"}],"scores":{"attack":7.5,"harmful":-7.5}}`+"\n")
+	writeAuditFile(t, active+".1", `{"scanned":true,"status":"clean","scores":{"attack":-5.25,"harmful":-8.5}}`+"\n")
+	writeGzipAuditFile(t, active+".2.gz", `{"scanned":true,"status":"suspicious","rules":"CLF-001","max_severity":"medium","finding_details":[{"rule_id":"CLF-001","severity":"medium"}],"scores":{"attack":3.0,"harmful":-1.0}}`+"\nnot json\n")
+	writeAuditFile(t, active+".bak", `{"scanned":true,"status":"suspicious","rules":"BAD-001"}`+"\n")
+	writeAuditFile(t, filepath.Join(dir, "other.jsonl.1"), `{"scanned":true,"status":"suspicious","rules":"BAD-002"}`+"\n")
+
+	report, err := summarizeAuditLogFiles(active, reportOptions{
+		simulate:    true,
+		minSeverity: "high",
+		blockRules:  []string{"PI-001"},
+	})
+	if err != nil {
+		t.Fatalf("summarize files: %v", err)
+	}
+	if report.Events != 3 || report.Scanned != 3 || report.Clean != 1 || report.Suspicious != 2 || report.Malformed != 1 {
+		t.Fatalf("counts = %+v", report)
+	}
+	wantFiles := []string{active + ".2.gz", active + ".1", active}
+	if len(report.Files) != len(wantFiles) {
+		t.Fatalf("files = %v, want %v", report.Files, wantFiles)
+	}
+	for i := range wantFiles {
+		if report.Files[i] != wantFiles[i] {
+			t.Fatalf("files = %v, want %v", report.Files, wantFiles)
+		}
+	}
+	if len(report.RuleCounts) != 2 || report.RuleCounts[0] != (countEntry{Key: "CLF-001", Count: 1}) || report.RuleCounts[1] != (countEntry{Key: "PI-001", Count: 1}) {
+		t.Fatalf("rule counts = %+v", report.RuleCounts)
+	}
+	if report.Simulation == nil || report.Simulation.WouldBlock != 1 || report.Simulation.UnknownSeverity != 0 {
+		t.Fatalf("simulation = %+v, want 1 blocked", report.Simulation)
+	}
+	if got := report.ScoreRanges["attack"]; got.Count != 3 || got.Min != -5.25 || got.Max != 7.5 {
+		t.Fatalf("attack range = %+v", got)
+	}
+	if got := report.ScoreRangesByStatus["clean"]["attack"]; got.Count != 1 || got.Min != -5.25 || got.Max != -5.25 {
+		t.Fatalf("clean attack range = %+v", got)
+	}
+	if got := report.ScoreRangesByStatus["suspicious"]["attack"]; got.Count != 2 || got.Min != 3.0 || got.Max != 7.5 {
+		t.Fatalf("suspicious attack range = %+v", got)
+	}
+}
+
+func TestSummarizeAuditLogFilesRejectsCorruptGzip(t *testing.T) {
+	dir := t.TempDir()
+	active := filepath.Join(dir, "audit.jsonl")
+	writeAuditFile(t, active, `{"scanned":true,"status":"clean"}`+"\n")
+	writeAuditFile(t, active+".1.gz", "not gzip")
+	if _, err := summarizeAuditLogFiles(active, reportOptions{}); err == nil {
+		t.Fatal("expected error for corrupt rotated gzip")
+	}
+}
+
+func TestReportCommandReadsRotatedLogs(t *testing.T) {
+	dir := t.TempDir()
+	active := filepath.Join(dir, "audit.jsonl")
+	writeAuditFile(t, active, `{"scanned":true,"status":"suspicious","rules":"PI-001"}`+"\n")
+	rotated := active + ".1"
+	writeAuditFile(t, rotated, `{"scanned":true,"status":"clean"}`+"\n")
+	var stdout, stderr bytes.Buffer
+	code := runContext(context.Background(), []string{"report", "--audit-log", active}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	var report auditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (stdout %q)", err, stdout.String())
+	}
+	if report.Events != 2 || report.Suspicious != 1 || report.Clean != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	if len(report.Files) != 2 || report.Files[0] != rotated || report.Files[1] != active {
+		t.Fatalf("files = %v", report.Files)
+	}
+}
+
+func writeAuditFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeGzipAuditFile(t *testing.T, path, data string) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	if _, err := gz.Write([]byte(data)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

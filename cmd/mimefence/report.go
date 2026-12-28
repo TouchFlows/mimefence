@@ -2,13 +2,16 @@ package main
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/TouchFlows/mimefence/internal/policy"
@@ -44,18 +47,20 @@ type reportSimulation struct {
 // auditReport summarizes an audit log to show the impact of switching from
 // shadow mode to an enforcing mode.
 type auditReport struct {
-	Path          string                `json:"path"`
-	Events        int                   `json:"events"`
-	Scanned       int                   `json:"scanned"`
-	Clean         int                   `json:"clean"`
-	Suspicious    int                   `json:"suspicious"`
-	Unavailable   int                   `json:"unavailable"`
-	Malformed     int                   `json:"malformed"`
-	TopRules      []countEntry          `json:"top_rules,omitempty"`
-	RuleCounts    []countEntry          `json:"rule_counts,omitempty"`
-	ScoreRanges   map[string]scoreRange `json:"score_ranges,omitempty"`
-	TopRecipients []countEntry          `json:"top_recipients,omitempty"`
-	Simulation    *reportSimulation     `json:"simulation,omitempty"`
+	Path                string                           `json:"path"`
+	Files               []string                         `json:"files,omitempty"`
+	Events              int                              `json:"events"`
+	Scanned             int                              `json:"scanned"`
+	Clean               int                              `json:"clean"`
+	Suspicious          int                              `json:"suspicious"`
+	Unavailable         int                              `json:"unavailable"`
+	Malformed           int                              `json:"malformed"`
+	TopRules            []countEntry                     `json:"top_rules,omitempty"`
+	RuleCounts          []countEntry                     `json:"rule_counts,omitempty"`
+	ScoreRanges         map[string]scoreRange            `json:"score_ranges,omitempty"`
+	ScoreRangesByStatus map[string]map[string]scoreRange `json:"score_ranges_by_status,omitempty"`
+	TopRecipients       []countEntry                     `json:"top_recipients,omitempty"`
+	Simulation          *reportSimulation                `json:"simulation,omitempty"`
 }
 
 type reportOptions struct {
@@ -104,14 +109,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			}
 		}
 	}
-	f, err := os.Open(*auditLogFlag)
-	if err != nil {
-		fmt.Fprintf(stderr, "mimefence: report: %v\n", err)
-		return 2
-	}
-	defer f.Close()
-
-	report, err := summarizeAuditLogWithOptions(f, opts)
+	report, err := summarizeAuditLogFiles(*auditLogFlag, opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: report: %v\n", err)
 		return 2
@@ -136,16 +134,46 @@ func summarizeAuditLog(r io.Reader) (auditReport, error) {
 }
 
 func summarizeAuditLogWithOptions(r io.Reader, opts reportOptions) (auditReport, error) {
-	report := auditReport{}
-	rules := make(map[string]int)
-	ruleCounts := make(map[string]int)
-	scoreRanges := make(map[string]scoreRange)
-	recipients := make(map[string]int)
-	var sim reportSimulation
-	if opts.simulate {
-		sim = reportSimulation{MinSeverity: opts.minSeverity, BlockRules: opts.blockRules}
+	a := newAuditAccumulator(opts)
+	if err := a.add(r); err != nil {
+		return auditReport{}, err
 	}
+	return a.report(), nil
+}
 
+// auditAccumulator gathers counts across one or more audit log readers.
+type auditAccumulator struct {
+	opts                reportOptions
+	events              int
+	scanned             int
+	clean               int
+	suspicious          int
+	unavailable         int
+	malformed           int
+	rules               map[string]int
+	ruleCounts          map[string]int
+	scoreRanges         map[string]scoreRange
+	scoreRangesByStatus map[string]map[string]scoreRange
+	recipients          map[string]int
+	simulation          reportSimulation
+}
+
+func newAuditAccumulator(opts reportOptions) *auditAccumulator {
+	a := &auditAccumulator{
+		opts:                opts,
+		rules:               make(map[string]int),
+		ruleCounts:          make(map[string]int),
+		scoreRanges:         make(map[string]scoreRange),
+		scoreRangesByStatus: make(map[string]map[string]scoreRange),
+		recipients:          make(map[string]int),
+	}
+	if opts.simulate {
+		a.simulation = reportSimulation{MinSeverity: opts.minSeverity, BlockRules: opts.blockRules}
+	}
+	return a
+}
+
+func (a *auditAccumulator) add(r io.Reader) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -155,72 +183,188 @@ func summarizeAuditLogWithOptions(r io.Reader, opts reportOptions) (auditReport,
 		}
 		var e telemetry.AuditEvent
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			report.Malformed++
+			a.malformed++
 			continue
 		}
-		report.Events++
+		a.events++
 		if !e.Scanned {
 			continue
 		}
-		report.Scanned++
+		a.scanned++
 		ids := splitRules(e.Rules)
 		for _, id := range ids {
-			ruleCounts[id]++
+			a.ruleCounts[id]++
 		}
-		for name, score := range e.Scores {
-			r, ok := scoreRanges[name]
-			if !ok {
-				scoreRanges[name] = scoreRange{Count: 1, Min: score, Max: score}
-				continue
+		addScoreRanges(a.scoreRanges, e.Scores)
+		if e.Status != "" && len(e.Scores) > 0 {
+			statusRanges := a.scoreRangesByStatus[e.Status]
+			if statusRanges == nil {
+				statusRanges = make(map[string]scoreRange)
+				a.scoreRangesByStatus[e.Status] = statusRanges
 			}
-			r.Count++
-			if score < r.Min {
-				r.Min = score
-			}
-			if score > r.Max {
-				r.Max = score
-			}
-			scoreRanges[name] = r
+			addScoreRanges(statusRanges, e.Scores)
 		}
 		switch e.Status {
 		case string(verdict.StatusClean):
-			report.Clean++
+			a.clean++
 		case string(verdict.StatusSuspicious):
-			report.Suspicious++
+			a.suspicious++
 			for _, id := range ids {
-				rules[id]++
+				a.rules[id]++
 			}
 			for _, rcpt := range e.Recipients {
 				if rcpt = strings.TrimSpace(rcpt); rcpt != "" {
-					recipients[rcpt]++
+					a.recipients[rcpt]++
 				}
 			}
-			if opts.simulate {
-				blocked, unknown := wouldBlock(e, opts)
+			if a.opts.simulate {
+				blocked, unknown := wouldBlock(e, a.opts)
 				if blocked {
-					sim.WouldBlock++
+					a.simulation.WouldBlock++
 				}
 				if unknown {
-					sim.UnknownSeverity++
+					a.simulation.UnknownSeverity++
 				}
 			}
 		case string(verdict.StatusUnavailable):
-			report.Unavailable++
+			a.unavailable++
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return auditReport{}, err
+	return sc.Err()
+}
+
+func (a *auditAccumulator) report() auditReport {
+	report := auditReport{
+		Events:        a.events,
+		Scanned:       a.scanned,
+		Clean:         a.clean,
+		Suspicious:    a.suspicious,
+		Unavailable:   a.unavailable,
+		Malformed:     a.malformed,
+		TopRules:      topCounts(a.rules),
+		RuleCounts:    sortedCounts(a.ruleCounts, 0),
+		TopRecipients: topCounts(a.recipients),
 	}
-	report.TopRules = topCounts(rules)
-	report.RuleCounts = sortedCounts(ruleCounts, 0)
-	if len(scoreRanges) > 0 {
-		report.ScoreRanges = scoreRanges
+	if len(a.scoreRanges) > 0 {
+		report.ScoreRanges = a.scoreRanges
 	}
-	report.TopRecipients = topCounts(recipients)
-	if opts.simulate {
+	if len(a.scoreRangesByStatus) > 0 {
+		report.ScoreRangesByStatus = a.scoreRangesByStatus
+	}
+	if a.opts.simulate {
+		sim := a.simulation
 		report.Simulation = &sim
 	}
+	return report
+}
+
+// summarizeAuditLogFiles reads the active audit log and its rotated siblings
+// (name.1, name.2.gz, ...), oldest first. Only numeric rotation suffixes are
+// included.
+func summarizeAuditLogFiles(active string, opts reportOptions) (auditReport, error) {
+	files, err := auditLogFiles(active)
+	if err != nil {
+		return auditReport{}, err
+	}
+	a := newAuditAccumulator(opts)
+	for _, path := range files {
+		rc, err := openAuditFile(path)
+		if err != nil {
+			return auditReport{}, fmt.Errorf("%s: %w", path, err)
+		}
+		addErr := a.add(rc)
+		closeErr := rc.Close()
+		if addErr != nil {
+			return auditReport{}, fmt.Errorf("%s: %w", path, addErr)
+		}
+		if closeErr != nil {
+			return auditReport{}, fmt.Errorf("%s: %w", path, closeErr)
+		}
+	}
+	report := a.report()
+	report.Files = files
 	return report, nil
+}
+
+func auditLogFiles(active string) ([]string, error) {
+	dir := filepath.Dir(active)
+	base := filepath.Base(active)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	type rotatedFile struct {
+		index int
+		path  string
+	}
+	var rotated []rotatedFile
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		index, ok := rotatedAuditIndex(entry.Name(), base)
+		if !ok {
+			continue
+		}
+		rotated = append(rotated, rotatedFile{index: index, path: filepath.Join(dir, entry.Name())})
+	}
+	sort.Slice(rotated, func(i, j int) bool {
+		if rotated[i].index != rotated[j].index {
+			return rotated[i].index > rotated[j].index
+		}
+		return rotated[i].path < rotated[j].path
+	})
+	files := make([]string, 0, len(rotated)+1)
+	for _, rf := range rotated {
+		files = append(files, rf.path)
+	}
+	return append(files, active), nil
+}
+
+func rotatedAuditIndex(name, base string) (int, bool) {
+	prefix := base + "."
+	if !strings.HasPrefix(name, prefix) {
+		return 0, false
+	}
+	suffix := strings.TrimPrefix(name, prefix)
+	suffix = strings.TrimSuffix(suffix, ".gz")
+	if suffix == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(suffix)
+	if err != nil || n <= 0 || strconv.Itoa(n) != suffix {
+		return 0, false
+	}
+	return n, true
+}
+
+func openAuditFile(path string) (io.ReadCloser, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasSuffix(path, ".gz") {
+		return f, nil
+	}
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &gzipReadCloser{Reader: gz, f: f}, nil
+}
+
+type gzipReadCloser struct {
+	*gzip.Reader
+	f *os.File
+}
+
+func (g *gzipReadCloser) Close() error {
+	err := g.Reader.Close()
+	if ferr := g.f.Close(); err == nil {
+		err = ferr
+	}
+	return err
 }
 
 // wouldBlock reports whether an audit event would be rejected under the
@@ -270,6 +414,24 @@ func wouldBlock(e telemetry.AuditEvent, opts reportOptions) (blocked bool, unkno
 		return true, false
 	default:
 		return false, true
+	}
+}
+
+func addScoreRanges(dst map[string]scoreRange, scores map[string]float64) {
+	for name, score := range scores {
+		r, ok := dst[name]
+		if !ok {
+			dst[name] = scoreRange{Count: 1, Min: score, Max: score}
+			continue
+		}
+		r.Count++
+		if score < r.Min {
+			r.Min = score
+		}
+		if score > r.Max {
+			r.Max = score
+		}
+		dst[name] = r
 	}
 }
 
