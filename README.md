@@ -78,9 +78,9 @@ informational `X-MIMEFence-*` headers to scanned mail and never changes
 delivery. Enforce mode does the same, but rejects suspicious mail (Milter
 reject, 550) while still letting clean and unavailable mail through.
 Quarantine mode adds the same headers and keeps delivery, marking suspicious
-mail with `X-MIMEFence-Mode: quarantine` and `X-MIMEFence-Status: suspicious`
-so a Sieve rule can move it to a quarantine folder. It never tempfails or
-discards mail.
+mail with `X-MIMEFence-Mode: quarantine`, `X-MIMEFence-Status: suspicious` and
+`X-MIMEFence-Decision: quarantine` so a Sieve rule can move it to a quarantine
+folder. It never tempfails or discards mail.
 
 ```
 mimefence milter [--config path] [--socket path] [--mode shadow]
@@ -108,8 +108,10 @@ duration. It never logs message content. An empty value disables it.
   Duplicate patterns are rejected.
 - Enforce threshold: `milter.block_min_severity` is `medium` (default, any
   finding blocks) or `high`. `milter.block_rules` limits blocking to the listed
-  rule IDs. Headers still report the true status; only the reject decision
-  changes.
+  rule IDs. The status header still reports the true scan status. The decision
+  header and the audit log `decision` field state what the Milter did:
+  `continue` when suspicious mail is below the threshold, `reject` when it
+  blocks, and `quarantine` for suspicious mail in quarantine mode.
 - Audit log privacy and rotation: `milter.audit_redact_recipients` hides local
   parts (for example `u***@example.org`). Send `SIGHUP` to reopen the audit log
   after rotation and to reload mode, recipient policy, thresholds, timeouts and
@@ -139,6 +141,7 @@ Behavior:
   - `X-MIMEFence-Version: 1`
   - `X-MIMEFence-Mode: shadow`
   - `X-MIMEFence-Status: clean`, `suspicious` or `unavailable`
+  - `X-MIMEFence-Decision: continue`, `reject` or `quarantine`
   - `X-MIMEFence-Findings: <count>`
   - `X-MIMEFence-Rules: <comma-separated rule IDs>` (only when findings exist)
 - Non-external mail is not scanned and gets no `X-MIMEFence-*` result headers.
@@ -251,7 +254,7 @@ can move it out of the inbox:
 ```sieve
 require ["fileinto", "mailbox"];
 
-if header :contains "X-MIMEFence-Mode" "quarantine" {
+if header :contains "X-MIMEFence-Decision" "quarantine" {
     if header :contains "X-MIMEFence-Status" "suspicious" {
         fileinto "Quarantine";
         stop;

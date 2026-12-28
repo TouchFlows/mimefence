@@ -12,8 +12,8 @@ import (
 func TestAuditLoggerWritesJSONLine(t *testing.T) {
 	var buf bytes.Buffer
 	l := NewAuditLogger(&buf)
-	l.Log(AuditEvent{QueueID: "Q1", External: true, Scanned: true, Status: "clean", Findings: 0, Action: "continue", Mode: "shadow"})
-	l.Log(AuditEvent{QueueID: "Q2", External: false, Scanned: false, Action: "continue"})
+	l.Log(AuditEvent{QueueID: "Q1", External: true, Scanned: true, Status: "clean", Findings: 0, Decision: "continue", Mode: "shadow"})
+	l.Log(AuditEvent{QueueID: "Q2", External: false, Scanned: false, Decision: "continue"})
 
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 	if len(lines) != 2 {
@@ -23,7 +23,7 @@ func TestAuditLoggerWritesJSONLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &e); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if e.QueueID != "Q1" || e.Status != "clean" || e.Action != "continue" {
+	if e.QueueID != "Q1" || e.Status != "clean" || e.Decision != "continue" {
 		t.Fatalf("event = %+v", e)
 	}
 	if e.Time == "" {
@@ -42,7 +42,7 @@ func TestOpenAuditLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Log(AuditEvent{QueueID: "Q1", Action: "continue"})
+	l.Log(AuditEvent{QueueID: "Q1", Decision: "continue"})
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestFileLoggerReopens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Log(AuditEvent{QueueID: "Q1", Action: "continue"})
+	l.Log(AuditEvent{QueueID: "Q1", Decision: "continue"})
 	rotated := filepath.Join(dir, "audit.jsonl.1")
 	if err := os.Rename(path, rotated); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestFileLoggerReopens(t *testing.T) {
 	if err := l.Reopen(); err != nil {
 		t.Fatalf("Reopen: %v", err)
 	}
-	l.Log(AuditEvent{QueueID: "Q2", Action: "continue"})
+	l.Log(AuditEvent{QueueID: "Q2", Decision: "continue"})
 	if err := l.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}

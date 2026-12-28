@@ -301,6 +301,13 @@ verify_delivered() {
         clean|suspicious|unavailable) ;;
         *) fail "invalid X-MIMEFence-Status: $status" ;;
     esac
+    [ "$(header_count "$message" 'X-MIMEFence-Decision')" -eq 1 ] || fail "expected exactly one X-MIMEFence-Decision header"
+    local decision
+    decision=$(header_value "$message" 'X-MIMEFence-Decision')
+    case "$decision" in
+        continue|reject|quarantine) ;;
+        *) fail "invalid X-MIMEFence-Decision: $decision" ;;
+    esac
     [ "$(header_count "$message" 'X-MIMEFence-Findings')" -eq 1 ] || fail "expected exactly one X-MIMEFence-Findings header"
     local findings
     findings=$(header_value "$message" 'X-MIMEFence-Findings')
@@ -517,6 +524,8 @@ if [ "$MODE" = "enforce" ]; then
     verify_delivered "$clean_msg" "enforce"
     clean_status=$(header_value "$clean_msg" 'X-MIMEFence-Status')
     [ "$clean_status" = "clean" ] || fail "clean message status = $clean_status, want clean"
+    clean_decision=$(header_value "$clean_msg" 'X-MIMEFence-Decision')
+    [ "$clean_decision" = "continue" ] || fail "clean message decision = $clean_decision, want continue"
 
     if [ "$SEND_ENABLED" = "1" ]; then
         note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect rejection"
@@ -567,8 +576,10 @@ if [ "$MODE" = "quarantine" ]; then
         fi
         susp_mode=$(header_value "$susp_msg" 'X-MIMEFence-Mode')
         susp_status=$(header_value "$susp_msg" 'X-MIMEFence-Status')
+        susp_decision=$(header_value "$susp_msg" 'X-MIMEFence-Decision')
         [ "$susp_mode" = "quarantine" ] || fail "suspicious message mode = $susp_mode, want quarantine"
         [ "$susp_status" = "suspicious" ] || fail "suspicious message status = $susp_status, want suspicious"
+        [ "$susp_decision" = "quarantine" ] || fail "suspicious message decision = $susp_decision, want quarantine"
     fi
     note "Quarantine check passed: suspicious message delivered and tagged for Sieve"
 fi

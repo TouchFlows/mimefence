@@ -720,8 +720,15 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		canAdd = false
 		s.server.cfg.Logf("too many sender-supplied %s headers; result headers not added", policy.HeaderPrefix)
 	}
+	// Decide delivery before adding headers so the Decision header and the
+	// audit record agree with the actual Milter response.
+	decision := policy.DecisionContinue
+	if scan {
+		blocked := v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, rt.blockMinSeverity, rt.blockRules)
+		decision = policy.DecisionFor(mode, v, blocked)
+	}
 	if scan && canAdd && s.actions&actionAddHeaders != 0 {
-		for _, h := range policy.HeadersForMode(mode, v) {
+		for _, h := range policy.HeadersForMode(mode, v, decision) {
 			if err := s.writeAddHeader(h.Name, h.Value); err != nil {
 				return err
 			}
@@ -729,8 +736,8 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		headersAdded = true
 	}
 	if scan {
-		s.server.cfg.Logf("scan queue=%q status=%s findings=%d duration_ms=%d mode=%s",
-			s.macros["i"], v.Status, len(v.Findings), elapsed.Milliseconds(), mode)
+		s.server.cfg.Logf("scan queue=%q status=%s decision=%s findings=%d duration_ms=%d mode=%s",
+			s.macros["i"], v.Status, decision, len(v.Findings), elapsed.Milliseconds(), mode)
 		atomic.AddUint64(&s.server.metrics.scans, 1)
 		switch v.Status {
 		case verdict.StatusClean:
@@ -741,23 +748,22 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			atomic.AddUint64(&s.server.metrics.unavailable, 1)
 		}
 	}
-	// Enforce mode rejects suspicious mail. Quarantine mode keeps delivery and
-	// relies on the X-MIMEFence-Mode and X-MIMEFence-Status headers so a Sieve
-	// rule can move the message to a quarantine folder. Everything else
-	// continues.
-	action := "continue"
-	blocked := scan && v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, rt.blockMinSeverity, rt.blockRules)
-	if blocked && mode == policy.ModeEnforce {
+	// Apply the decision. Enforce mode rejects only suspicious mail that meets
+	// the block threshold. Quarantine mode keeps delivery and relies on the
+	// Decision, Mode and Status headers so a Sieve rule can move the message to
+	// a quarantine folder. Everything else continues.
+	switch decision {
+	case policy.DecisionReject:
 		atomic.AddUint64(&s.server.metrics.rejected, 1)
-		action = "reject"
 		if err := s.writePacket(respReject, nil); err != nil {
 			return err
 		}
-	} else {
-		if scan && v.Status == verdict.StatusSuspicious && mode == policy.ModeQuarantine {
-			atomic.AddUint64(&s.server.metrics.quarantined, 1)
-			action = "quarantine"
+	case policy.DecisionQuarantine:
+		atomic.AddUint64(&s.server.metrics.quarantined, 1)
+		if err := s.writePacket(respContinue, nil); err != nil {
+			return err
 		}
+	default:
 		if err := s.writePacket(respContinue, nil); err != nil {
 			return err
 		}
@@ -768,7 +774,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		Mode:         mode,
 		Recipients:   recipients,
 		Scanned:      scan,
-		Action:       action,
+		Decision:     decision,
 		HeadersAdded: headersAdded,
 	}
 	if scan {

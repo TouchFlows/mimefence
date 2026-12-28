@@ -56,6 +56,13 @@ func TestEnforceModeBlocksOnlyAtThreshold(t *testing.T) {
 	if responses[len(responses)-1].cmd != respContinue {
 		t.Fatalf("medium finding below high threshold: last response = %q, want continue", responses[len(responses)-1].cmd)
 	}
+	adds := addedMap(responses)
+	if adds[policy.HeaderStatusName] != string(verdict.StatusSuspicious) {
+		t.Fatalf("medium finding below high threshold: status = %q, want suspicious", adds[policy.HeaderStatusName])
+	}
+	if adds[policy.HeaderDecisionName] != policy.DecisionContinue {
+		t.Fatalf("medium finding below high threshold: decision = %q, want continue (adds: %+v)", adds[policy.HeaderDecisionName], adds)
+	}
 
 	sockHigh := startTestServer(t, Config{
 		Mode:             policy.ModeEnforce,
@@ -68,6 +75,10 @@ func TestEnforceModeBlocksOnlyAtThreshold(t *testing.T) {
 	responses2 := c2.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
 	if responses2[len(responses2)-1].cmd != respReject {
 		t.Fatalf("high finding: last response = %q, want reject", responses2[len(responses2)-1].cmd)
+	}
+	adds2 := addedMap(responses2)
+	if adds2[policy.HeaderStatusName] != string(verdict.StatusSuspicious) || adds2[policy.HeaderDecisionName] != policy.DecisionReject {
+		t.Fatalf("high finding: status/decision = %q/%q, want suspicious/reject (adds: %+v)", adds2[policy.HeaderStatusName], adds2[policy.HeaderDecisionName], adds2)
 	}
 }
 
@@ -83,6 +94,10 @@ func TestEnforceModeBlockRules(t *testing.T) {
 	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
 	if responses[len(responses)-1].cmd != respContinue {
 		t.Fatalf("unlisted rule: last response = %q, want continue", responses[len(responses)-1].cmd)
+	}
+	adds := addedMap(responses)
+	if adds[policy.HeaderStatusName] != string(verdict.StatusSuspicious) || adds[policy.HeaderDecisionName] != policy.DecisionContinue {
+		t.Fatalf("unlisted rule: status/decision = %q/%q, want suspicious/continue (adds: %+v)", adds[policy.HeaderStatusName], adds[policy.HeaderDecisionName], adds)
 	}
 }
 

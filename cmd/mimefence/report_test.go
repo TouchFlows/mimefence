@@ -12,11 +12,11 @@ import (
 
 func TestSummarizeAuditLog(t *testing.T) {
 	input := strings.Join([]string{
-		`{"scanned":true,"status":"clean","action":"continue"}`,
-		`{"scanned":true,"status":"suspicious","action":"continue","rules":"PI-001,CLF-001","recipients":["user@example.org","bob@example.org"]}`,
-		`{"scanned":true,"status":"suspicious","action":"continue","rules":"PI-001","recipients":["user@example.org"]}`,
-		`{"scanned":true,"status":"unavailable","action":"continue"}`,
-		`{"scanned":false,"external":false,"action":"continue"}`,
+		`{"scanned":true,"status":"clean","decision":"continue"}`,
+		`{"scanned":true,"status":"suspicious","decision":"continue","rules":"PI-001,CLF-001","recipients":["user@example.org","bob@example.org"]}`,
+		`{"scanned":true,"status":"suspicious","decision":"continue","rules":"PI-001","recipients":["user@example.org"]}`,
+		`{"scanned":true,"status":"unavailable","decision":"continue"}`,
+		`{"scanned":false,"external":false,"decision":"continue"}`,
 		`not json`,
 		``,
 	}, "\n")
@@ -38,7 +38,7 @@ func TestSummarizeAuditLog(t *testing.T) {
 
 func TestReportCommand(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	data := `{"scanned":true,"status":"suspicious","rules":"PI-001","recipients":["user@example.org"],"action":"continue"}` + "\n"
+	data := `{"scanned":true,"status":"suspicious","rules":"PI-001","recipients":["user@example.org"],"decision":"continue"}` + "\n"
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}

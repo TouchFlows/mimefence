@@ -385,6 +385,7 @@ func TestShadowCleanMessage(t *testing.T) {
 		policy.HeaderVersionName:  policy.SchemaVersion,
 		policy.HeaderModeName:     policy.ModeShadow,
 		policy.HeaderStatusName:   string(verdict.StatusClean),
+		policy.HeaderDecisionName: policy.DecisionContinue,
 		policy.HeaderFindingsName: "0",
 	}
 	for name, value := range want {
