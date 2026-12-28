@@ -16,8 +16,8 @@ Phases 1 and 2 are done: core scanner, CLI, optional classifier interface,
 chunked bounded runner and optional ONNX Runtime CGO backend. Phase 3 adds the
 Milter adapter with shadow, enforce and quarantine modes, audit logging,
 metrics and per-recipient policy, but it is not deployed. The core builds
-without CGO. The scanner also reads text from zip, docx, xlsx and pptx
-attachments with bounded unpacking.
+without CGO. The scanner also reads text from zip, docx, xlsx, pptx and PDF
+attachments with bounded unpacking and stream limits.
 
 ## Use
 
@@ -79,12 +79,14 @@ delivery. Enforce mode does the same, but rejects suspicious mail (Milter
 reject, 550) while still letting clean and unavailable mail through.
 Quarantine mode adds the same headers and keeps delivery, marking suspicious
 mail with `X-MIMEFence-Mode: quarantine` and `X-MIMEFence-Status: suspicious`
-so a Sieve rule can move it to a quarantine folder. It never tempfails or
-discards mail.
+so a Sieve rule can move it to a quarantine folder. It never discards mail.
+It does not tempfail by default; an operator can opt in with
+`milter.unavailable_action` when a scan is unavailable.
 
 ```
 mimefence milter [--config path] [--socket path] [--mode shadow]
   [--scan-timeout duration] [--max-message-bytes n] [--max-connections n]
+  [--connection-timeout duration] [--unavailable-action continue|tempfail]
   [--audit-log path] [--audit-redact-recipients] [--metrics-addr addr]
   [--block-min-severity medium|high] [--block-rules ids]
   [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n]
@@ -92,11 +94,13 @@ mimefence milter [--config path] [--socket path] [--mode shadow]
 ```
 
 `--config` loads both the `classifier` and `milter` sections. `--socket`,
-`--mode`, `--scan-timeout`, `--max-message-bytes`, `--max-connections` and
-`--audit-log` override the matching `milter` fields. Defaults are
+`--mode`, `--scan-timeout`, `--max-message-bytes`, `--max-connections`,
+`--connection-timeout`, `--unavailable-action` and `--audit-log` override the
+matching `milter` fields. Defaults are
 `/var/spool/postfix/mimefence/mimefence.sock`, `shadow`, `30s`,
-`67108864` bytes (64 MiB) and `64` connections. `--mode` accepts `shadow`,
-`enforce` or `quarantine`. The classifier flags match `mimefence scan`.
+`67108864` bytes (64 MiB), `64` connections, a `2m` connection timeout and
+`continue` for unavailable scans. `--mode` accepts `shadow`, `enforce` or
+`quarantine`. The classifier flags match `mimefence scan`.
 `--audit-log` (or `milter.audit_log`) writes one JSON line per handled
 message with queue ID, recipients, mode, status, findings, action and
 duration. It never logs message content. An empty value disables it.
@@ -112,16 +116,33 @@ duration. It never logs message content. An empty value disables it.
   changes.
 - Audit log privacy and rotation: `milter.audit_redact_recipients` hides local
   parts (for example `u***@example.org`). Send `SIGHUP` to reopen the audit log
-  after rotation and to reload mode, recipient policy, thresholds, timeouts and
-  limits from the config file. CLI flags still win over the reloaded file.
+  after rotation and to reload mode, recipient policy, thresholds, timeouts,
+  limits and the classifier backend, model, tokenizer and classifier timeouts
+  from the config file. CLI flags still win over the reloaded file. A reload
+  that cannot build the new classifier keeps the old one and logs the error.
+  `packaging/logrotate/mimefence` rotates `/var/log/mimefence/audit.jsonl` and
+  sends the reload signal.
+- Connection timeout: `milter.connection_timeout` (default `2m`) sets the
+  idle read and write deadline for each Milter packet, so a slow client cannot
+  hold a connection slot forever.
+- Unavailable action: `milter.unavailable_action` is `continue` (default,
+  fail-open) or `tempfail`. With `tempfail`, external mail whose scan is
+  unavailable gets a Milter tempfail response, so Postfix defers it. Mail that
+  exceeds `max_message_bytes` also becomes `unavailable`; do not combine a
+  small limit with `tempfail` unless deferral is intended.
 - Metrics: `--metrics-addr 127.0.0.1:9090` serves Prometheus text at `/metrics`
-  with the scan counters and a scan-duration histogram. Leave it empty to
-  disable the listener.
+  with the scan counters, the tempfail counter and a scan-duration histogram.
+  Leave it empty to disable the listener. The listener has short read and
+  write timeouts. Useful alerts are any increase in
+  `mimefence_milter_unavailable_total` when `unavailable_action=tempfail`, any
+  increase in `mimefence_milter_tempfailed_total`, and a jump in the scan
+  duration histogram.
 - Startup readiness: `mimefence-milter.service` uses `Type=notify`, and the
   Milter sends `READY=1` after the socket is listening, so Postfix waits for
   the socket.
 - Large messages: a body larger than 1 MiB is spilled to a temp file instead
-  of staying in memory, then read back for the scan and removed.
+  of staying in memory, then read back for the scan and removed. Under systemd
+  the spill file is in the service's private `/tmp` (`PrivateTmp=true`).
 
 Behavior:
 
@@ -132,7 +153,10 @@ Behavior:
   used to decide this.
 - When Postfix grants change-header action, every handled message has
   sender-supplied `X-MIMEFence-*` headers removed (case-insensitive). This
-  applies to non-external mail passed to the Milter as well.
+  applies to non-external mail passed to the Milter as well. The exception is
+  a sender-supplied reserved header covered by a `DKIM-Signature` `h=` tag:
+  removing it would break the DKIM signature, so the header is kept and no
+  result headers are added. Uncovered reserved headers are still removed.
 - Scanned mail gets these headers when Postfix grants add-header action, and
   only when change-header action was granted or no reserved header was
   present:
@@ -143,7 +167,9 @@ Behavior:
   - `X-MIMEFence-Rules: <comma-separated rule IDs>` (only when findings exist)
 - Non-external mail is not scanned and gets no `X-MIMEFence-*` result headers.
 - A timeout, scanner error, panic or MIME parse failure is reported as
-  `unavailable`, never `clean`. Delivery always continues.
+  `unavailable`, never `clean`. By default delivery always continues; with
+  `milter.unavailable_action=tempfail` the Milter tempfails external mail with
+  an unavailable result and adds no result headers.
 - If change-header action is not granted and a sender-supplied reserved header
   is present, no result headers are added, so a forged header is not left next
   to a valid result.
@@ -172,11 +198,15 @@ Install notes:
   already be installed so group `postfix` exists.
 - `packaging/systemd/mimefence-milter.tmpfiles.conf` installs as
   `/etc/tmpfiles.d/mimefence-milter.conf` and creates
-  `/var/spool/postfix/mimefence` as `mimefence:postfix` with mode `0750`. The
-  Milter creates the socket there with mode `0660`, so only `mimefence` and
-  group `postfix` can connect.
-- The unit uses `ProtectSystem=strict` and grants write access only to
-  `/var/spool/postfix/mimefence`.
+  `/var/spool/postfix/mimefence` and `/var/log/mimefence` as
+  `mimefence:postfix` with mode `0750`. The Milter creates the socket in the
+  first directory with mode `0660`, so only `mimefence` and group `postfix` can
+  connect. The audit log can be `/var/log/mimefence/audit.jsonl`.
+- `packaging/logrotate/mimefence` installs as `/etc/logrotate.d/mimefence` and
+  rotates the audit log by sending `SIGHUP` through `systemctl reload`.
+- The unit uses `ProtectSystem=strict`, restricts address families and grants
+  write access only to `/var/spool/postfix/mimefence` and
+  `/var/log/mimefence`.
 - `ProtectHome=true` and `ProtectSystem=strict` make `/home`, `/root` and most of
   the filesystem read-only. Keep config and model paths under `/etc`, `/opt`,
   `/var/lib` or `/usr/local`, not under a home directory.
@@ -193,6 +223,7 @@ install -D -m 0644 packaging/systemd/mimefence.conf /etc/sysusers.d/mimefence.co
 systemd-sysusers /etc/sysusers.d/mimefence.conf
 install -D -m 0644 packaging/systemd/mimefence-milter.tmpfiles.conf /etc/tmpfiles.d/mimefence-milter.conf
 install -D -m 0644 packaging/systemd/mimefence-milter.service /etc/systemd/system/mimefence-milter.service
+install -D -m 0644 packaging/logrotate/mimefence /etc/logrotate.d/mimefence
 systemd-tmpfiles --create /etc/tmpfiles.d/mimefence-milter.conf
 install -D -m 0755 mimefence /usr/local/bin/mimefence
 install -D -m 0644 configs/mimefence.json /etc/mimefence/mimefence.json
@@ -237,11 +268,17 @@ switching to enforce or quarantine:
 
 ```bash
 mimefence report --audit-log /var/log/mimefence/audit.jsonl
+# Simulate proposed enforce settings:
+mimefence report --audit-log /var/log/mimefence/audit.jsonl \
+  --block-min-severity high --block-rules PI-001,PI-002
 ```
 
 It prints JSON with events, scanned, clean, suspicious, unavailable, malformed
-line count, and the top rules and recipients behind suspicious mail. It never
-contains message content.
+line count, and the top rules and recipients behind suspicious mail. With
+`--block-min-severity` or `--block-rules` it adds a `simulation` object with
+`would_block` under the proposed settings. Audit lines without `max_severity`
+(the older format) count as medium for a medium threshold and as
+`unknown_severity` for a high threshold. It never contains message content.
 
 ## Sieve example (quarantine mode)
 
