@@ -690,9 +690,12 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		if s.tooLarge {
 			s.server.cfg.Logf("message exceeds %d byte limit; scan skipped", rt.maxMessageBytes)
 			v = verdict.Unavailable()
+		} else if raw, err := s.rawMessage(); err != nil {
+			s.server.cfg.Logf("build raw message: %v", err)
+			v = verdict.Unavailable()
 		} else {
 			start := time.Now()
-			v = s.scan(ctx, s.rawMessage())
+			v = s.scan(ctx, raw)
 			elapsed = time.Since(start)
 			s.server.recordDuration(elapsed)
 		}
@@ -855,7 +858,7 @@ func (s *session) closeBodyFile() {
 	_ = os.Remove(name)
 }
 
-func (s *session) rawMessage() []byte {
+func (s *session) rawMessage() ([]byte, error) {
 	var b bytes.Buffer
 	for _, h := range s.headers {
 		b.WriteString(h.name)
@@ -866,17 +869,15 @@ func (s *session) rawMessage() []byte {
 	b.WriteString("\r\n")
 	if s.bodyFile != nil {
 		if _, err := s.bodyFile.Seek(0, io.SeekStart); err != nil {
-			s.server.cfg.Logf("read body spill file: %v", err)
-			return nil
+			return nil, fmt.Errorf("read body spill file: %w", err)
 		}
 		if _, err := io.Copy(&b, s.bodyFile); err != nil {
-			s.server.cfg.Logf("read body spill file: %v", err)
-			return nil
+			return nil, fmt.Errorf("read body spill file: %w", err)
 		}
-		return b.Bytes()
+		return b.Bytes(), nil
 	}
 	b.Write(s.body.Bytes())
-	return b.Bytes()
+	return b.Bytes(), nil
 }
 
 func (s *session) resetMessage() {
