@@ -28,12 +28,15 @@ type RecipientPolicy struct {
 }
 
 // MilterConfig configures the Postfix Milter adapter. Mode is shadow, enforce or quarantine.
-// ScanTimeout is a duration string that bounds one whole scan.
+// ScanTimeout is a duration string that bounds one whole scan. ReadTimeout
+// bounds one Milter packet, and IdleTimeout bounds the wait for the next packet.
 type MilterConfig struct {
 	Socket                string            `json:"socket"`
 	Mode                  string            `json:"mode"`
 	RecipientPolicies     []RecipientPolicy `json:"recipient_policies"`
 	ScanTimeout           string            `json:"scan_timeout"`
+	ReadTimeout           string            `json:"read_timeout"`
+	IdleTimeout           string            `json:"idle_timeout"`
 	MaxMessageBytes       int               `json:"max_message_bytes"`
 	MaxConnections        int               `json:"max_connections"`
 	AuditLog              string            `json:"audit_log"`
@@ -70,6 +73,8 @@ func Default() Config {
 			Socket:           "/var/spool/postfix/mimefence/mimefence.sock",
 			Mode:             policy.ModeShadow,
 			ScanTimeout:      "30s",
+			ReadTimeout:      "5s",
+			IdleTimeout:      "5m",
 			MaxMessageBytes:  policy.DefaultMilterMaxMessageBytes,
 			MaxConnections:   policy.DefaultMilterMaxConnections,
 			BlockMinSeverity: "medium",
@@ -169,6 +174,21 @@ func Parse(data []byte) (Config, error) {
 	}
 	if d <= 0 {
 		return Config{}, fmt.Errorf("milter scan_timeout must be > 0, got %s", cfg.Milter.ScanTimeout)
+	}
+	for _, field := range []struct {
+		name  string
+		value string
+	}{
+		{"read_timeout", cfg.Milter.ReadTimeout},
+		{"idle_timeout", cfg.Milter.IdleTimeout},
+	} {
+		d, err := time.ParseDuration(field.value)
+		if err != nil {
+			return Config{}, fmt.Errorf("milter %s: %w", field.name, err)
+		}
+		if d <= 0 {
+			return Config{}, fmt.Errorf("milter %s must be > 0, got %s", field.name, field.value)
+		}
 	}
 	if cfg.Milter.MaxMessageBytes < 0 {
 		return Config{}, fmt.Errorf("milter max_message_bytes must be > 0, got %d", cfg.Milter.MaxMessageBytes)

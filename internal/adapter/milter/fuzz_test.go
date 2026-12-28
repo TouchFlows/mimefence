@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"net"
 	"strings"
 	"testing"
 
@@ -172,7 +173,10 @@ func FuzzReadPacket(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &session{server: srv, r: bufio.NewReader(r), macros: make(map[string]string), reserved: make(map[string]reservedHeader)}
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
+		s := &session{server: srv, conn: conn, r: bufio.NewReader(r), macros: make(map[string]string), reserved: make(map[string]reservedHeader)}
 		cmd, payload, err := s.readPacket()
 		if err == nil {
 			// If no error, cmd should be a valid byte and payload should be consistent.

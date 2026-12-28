@@ -95,7 +95,9 @@ mimefence milter [--config path] [--socket path] [--mode shadow]
 `--mode`, `--scan-timeout`, `--max-message-bytes`, `--max-connections` and
 `--audit-log` override the matching `milter` fields. Defaults are
 `/var/spool/postfix/mimefence/mimefence.sock`, `shadow`, `30s`,
-`67108864` bytes (64 MiB) and `64` connections. `--mode` accepts `shadow`,
+`67108864` bytes (64 MiB) and `64` connections. `milter.read_timeout`
+(default `5s`) bounds one Milter packet, and `milter.idle_timeout` (default
+`5m`) bounds the wait for the next packet on a connection. `--mode` accepts `shadow`,
 `enforce` or `quarantine`. The classifier flags match `mimefence scan`.
 `--audit-log` (or `milter.audit_log`) writes one JSON line per handled
 message with queue ID, recipients, mode, status, findings, action and
@@ -159,8 +161,12 @@ Behavior:
 - If `max_connections` connections are active, a new connection is closed at
   once. With Postfix `milter_default_action = accept`, delivery continues
   without MIMEFence headers. An existing connection keeps working.
-- A value of `0` for `max_message_bytes` or `max_connections` means use the
-  default. Negative values are rejected.
+- A connection closes when no packet starts within `idle_timeout`, or when a
+  started packet does not arrive within `read_timeout`. Closing frees the
+  connection slot. Send `SIGHUP` to reload both timeouts.
+- An omitted `read_timeout` or `idle_timeout` uses the default. A value of `0`
+  for `max_message_bytes` or `max_connections` means use the default. Negative
+  values are rejected.
 - It never adds, removes or changes `ARC-*` headers, signed headers such as
   `DKIM-Signature`, or body content.
 

@@ -62,6 +62,8 @@ const (
 	actionChangeHeaders = 0x00000010
 
 	defaultScanTimeout = 30 * time.Second
+	defaultReadTimeout = 5 * time.Second
+	defaultIdleTimeout = 5 * time.Minute
 	maxPacketSize      = 1 << 20
 	maxReservedHeaders = 64
 	maxReservedNames   = 16
@@ -88,6 +90,12 @@ type Config struct {
 	RecipientPolicies []policy.RecipientRule
 	// ScanTimeout bounds one whole scan. Zero uses 30s.
 	ScanTimeout time.Duration
+	// ReadTimeout bounds the time to finish one Milter packet after its first
+	// byte arrives. Zero uses 5s.
+	ReadTimeout time.Duration
+	// IdleTimeout bounds the wait for the first byte of the next packet on a
+	// connection. Zero uses 5m.
+	IdleTimeout time.Duration
 	// MaxMessageBytes bounds buffered message bytes. Zero uses 64 MiB.
 	MaxMessageBytes int
 	// MaxConnections bounds concurrent Milter connections. Zero uses 64.
@@ -124,6 +132,8 @@ type runtimeConfig struct {
 	mode              string
 	recipientPolicies []policy.RecipientRule
 	scanTimeout       time.Duration
+	readTimeout       time.Duration
+	idleTimeout       time.Duration
 	maxMessageBytes   int
 	maxConnections    int
 	blockMinSeverity  string
@@ -135,6 +145,8 @@ func runtimeFrom(cfg Config) *runtimeConfig {
 		mode:              cfg.Mode,
 		recipientPolicies: append([]policy.RecipientRule(nil), cfg.RecipientPolicies...),
 		scanTimeout:       cfg.ScanTimeout,
+		readTimeout:       cfg.ReadTimeout,
+		idleTimeout:       cfg.IdleTimeout,
 		maxMessageBytes:   cfg.MaxMessageBytes,
 		maxConnections:    cfg.MaxConnections,
 		blockMinSeverity:  cfg.BlockMinSeverity,
@@ -243,6 +255,18 @@ func normalizeConfig(cfg *Config) error {
 	}
 	if cfg.ScanTimeout == 0 {
 		cfg.ScanTimeout = defaultScanTimeout
+	}
+	if cfg.ReadTimeout < 0 {
+		return fmt.Errorf("read timeout must be > 0, got %s", cfg.ReadTimeout)
+	}
+	if cfg.ReadTimeout == 0 {
+		cfg.ReadTimeout = defaultReadTimeout
+	}
+	if cfg.IdleTimeout < 0 {
+		return fmt.Errorf("idle timeout must be > 0, got %s", cfg.IdleTimeout)
+	}
+	if cfg.IdleTimeout == 0 {
+		cfg.IdleTimeout = defaultIdleTimeout
 	}
 	if cfg.MaxMessageBytes < 0 {
 		return fmt.Errorf("max message bytes must be > 0, got %d", cfg.MaxMessageBytes)
@@ -539,8 +563,24 @@ func (s *session) run(ctx context.Context) error {
 }
 
 func (s *session) readPacket() (byte, []byte, error) {
+	rt := s.server.runtime()
 	var hdr [4]byte
-	if _, err := io.ReadFull(s.r, hdr[:]); err != nil {
+	if err := s.conn.SetReadDeadline(time.Now().Add(rt.idleTimeout)); err != nil {
+		return 0, nil, err
+	}
+	if _, err := io.ReadFull(s.r, hdr[:1]); err != nil {
+		if isTimeout(err) {
+			return 0, nil, fmt.Errorf("idle timeout after %s", rt.idleTimeout)
+		}
+		return 0, nil, err
+	}
+	if err := s.conn.SetReadDeadline(time.Now().Add(rt.readTimeout)); err != nil {
+		return 0, nil, err
+	}
+	if _, err := io.ReadFull(s.r, hdr[1:]); err != nil {
+		if isTimeout(err) {
+			return 0, nil, fmt.Errorf("read timeout after %s", rt.readTimeout)
+		}
 		return 0, nil, err
 	}
 	n := binary.BigEndian.Uint32(hdr[:])
@@ -549,9 +589,17 @@ func (s *session) readPacket() (byte, []byte, error) {
 	}
 	buf := make([]byte, n)
 	if _, err := io.ReadFull(s.r, buf); err != nil {
+		if isTimeout(err) {
+			return 0, nil, fmt.Errorf("read timeout after %s", rt.readTimeout)
+		}
 		return 0, nil, err
 	}
 	return buf[0], buf[1:], nil
+}
+
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func (s *session) writePacket(cmd byte, data []byte) error {
