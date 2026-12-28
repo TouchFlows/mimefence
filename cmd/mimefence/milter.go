@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -169,9 +169,8 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 			cfg.Milter.MaxConnections = *maxConnectionsFlag
 		}
 	}
-	auditPath := cfg.Milter.AuditLog
 	if set["audit-log"] {
-		auditPath = *auditLogFlag
+		cfg.Milter.AuditLog = *auditLogFlag
 	}
 	if set["metrics-addr"] {
 		cfg.Milter.MetricsAddr = *metricsAddrFlag
@@ -205,26 +204,12 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 
 	logger := log.New(stderr, "mimefence-milter: ", log.LstdFlags|log.LUTC)
 
-	auditLog := func(telemetry.AuditEvent) {}
-	var auditFile *telemetry.FileLogger
-	if strings.TrimSpace(auditPath) != "" {
-		fl, err := telemetry.OpenAuditFile(auditPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "mimefence: audit log: %v\n", err)
-			return 2
-		}
-		auditFile = fl
-		redact := cfg.Milter.AuditRedactRecipients
-		auditLog = func(e telemetry.AuditEvent) {
-			if redact {
-				e.Recipients = telemetry.RedactRecipients(e.Recipients)
-			}
-			fl.Log(e)
-		}
+	audit := &auditSink{}
+	if err := audit.Set(cfg.Milter.AuditLog, cfg.Milter.AuditRedactRecipients, false); err != nil {
+		fmt.Fprintf(stderr, "mimefence: audit log: %v\n", err)
+		return 2
 	}
-	if auditFile != nil {
-		defer func() { _ = auditFile.Close() }()
-	}
+	defer func() { _ = audit.Close() }()
 
 	srv, err := milter.New(milter.Config{
 		Socket: cfg.Milter.Socket,
@@ -253,7 +238,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 			}
 		},
 		Logf:     logger.Printf,
-		AuditLog: auditLog,
+		AuditLog: audit.Log,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
@@ -302,6 +287,15 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		if !set["block-rules"] {
 			next.Milter.BlockRules = fresh.Milter.BlockRules
 		}
+		if !set["audit-log"] {
+			next.Milter.AuditLog = fresh.Milter.AuditLog
+		}
+		if !set["audit-redact-recipients"] {
+			next.Milter.AuditRedactRecipients = fresh.Milter.AuditRedactRecipients
+		}
+		if !set["metrics-addr"] {
+			next.Milter.MetricsAddr = fresh.Milter.MetricsAddr
+		}
 		next.Milter.RecipientPolicies = fresh.Milter.RecipientPolicies
 		timeout, err := time.ParseDuration(next.Milter.ScanTimeout)
 		if err != nil || timeout <= 0 {
@@ -344,6 +338,14 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 			logger.Printf("reloaded classifier from %s", *scanF.configPath)
 		}
 	}
+	metrics := newMetricsServer(srv, logger.Printf)
+	defer metrics.Close()
+	if err := metrics.Apply(cfg.Milter.MetricsAddr); err != nil {
+		logger.Printf("metrics server: %v", err)
+	} else if strings.TrimSpace(cfg.Milter.MetricsAddr) != "" {
+		logger.Printf("serving metrics on %s/metrics", cfg.Milter.MetricsAddr)
+	}
+
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
@@ -353,31 +355,18 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 			case <-ctx.Done():
 				return
 			case <-hup:
-				if auditFile != nil {
-					if err := auditFile.Reopen(); err != nil {
-						logger.Printf("reopen audit log: %v", err)
-					} else {
-						logger.Printf("reopened audit log %s", auditPath)
-					}
-				}
 				reload()
+				if err := audit.Set(current.Milter.AuditLog, current.Milter.AuditRedactRecipients, true); err != nil {
+					logger.Printf("reload audit log: %v", err)
+				} else if strings.TrimSpace(current.Milter.AuditLog) != "" {
+					logger.Printf("reloaded audit log %s", current.Milter.AuditLog)
+				}
+				if err := metrics.Apply(current.Milter.MetricsAddr); err != nil {
+					logger.Printf("reload metrics: %v", err)
+				}
 			}
 		}
 	}()
-
-	if addr := strings.TrimSpace(cfg.Milter.MetricsAddr); addr != "" {
-		httpSrv := newMetricsServer(addr, srv)
-		go func() {
-			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				logger.Printf("metrics server: %v", err)
-			}
-		}()
-		go func() {
-			<-ctx.Done()
-			_ = httpSrv.Close()
-		}()
-		logger.Printf("serving metrics on %s/metrics", addr)
-	}
 	logger.Printf("listening on %s (mode=%s)", cfg.Milter.Socket, cfg.Milter.Mode)
 	if err := srv.Run(ctx); err != nil {
 		fmt.Fprintf(stderr, "mimefence: milter: %v\n", err)
@@ -385,4 +374,74 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	logger.Printf("stopped")
 	return 0
+}
+
+// auditSink is the Milter audit destination. SIGHUP can change its path and
+// recipient redaction without replacing the callback held by the server.
+// It is safe for concurrent use.
+type auditSink struct {
+	mu     sync.Mutex
+	path   string
+	redact bool
+	file   *telemetry.FileLogger
+}
+
+// Set applies path and recipient redaction. An unchanged non-empty path with
+// reopen true is reopened for rotation. A new path is opened before the old
+// file is closed, so a failure keeps the previous destination and redaction.
+func (s *auditSink) Set(path string, redact, reopen bool) error {
+	path = strings.TrimSpace(path)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if path == "" {
+		if s.file != nil {
+			_ = s.file.Close()
+		}
+		s.file = nil
+		s.path = ""
+		s.redact = redact
+		return nil
+	}
+	if path == s.path && s.file != nil && !reopen {
+		s.redact = redact
+		return nil
+	}
+	next, err := telemetry.OpenAuditFile(path)
+	if err != nil {
+		return err
+	}
+	old := s.file
+	s.file = next
+	s.path = path
+	s.redact = redact
+	if old != nil {
+		_ = old.Close()
+	}
+	return nil
+}
+
+// Log writes one event, with recipients redacted when redaction is on.
+func (s *auditSink) Log(e telemetry.AuditEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return
+	}
+	if s.redact {
+		e.Recipients = telemetry.RedactRecipients(e.Recipients)
+	}
+	s.file.Log(e)
+}
+
+// Close closes the current audit file.
+func (s *auditSink) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return nil
+	}
+	err := s.file.Close()
+	s.file = nil
+	s.path = ""
+	return err
 }

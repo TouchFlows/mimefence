@@ -125,9 +125,10 @@ content. An empty value disables it.
 - Audit log privacy and rotation: `milter.audit_redact_recipients` hides local
   parts (for example `u***@example.org`). Send `SIGHUP` to reopen the audit log
   after rotation and to reload mode, recipient policy, thresholds, timeouts,
-  limits and the classifier backend, model, tokenizer and classifier timeouts
-  from the config file. CLI flags still win over the reloaded file. A reload
-  that cannot build the new classifier keeps the old one and logs the error.
+  limits, audit log path, recipient redaction, metrics address and the
+  classifier backend, model, tokenizer and classifier timeouts from the config
+  file. CLI flags still win over the reloaded file. A reload that cannot build
+  the new classifier keeps the old one and logs the error.
   `packaging/logrotate/mimefence-audit` rotates `/var/log/mimefence/audit.jsonl`
   and sends the reload signal.
 - Connection timeout: `milter.connection_timeout` (default `2m`) sets a cap
@@ -141,11 +142,13 @@ content. An empty value disables it.
   small limit with `tempfail` unless deferral is intended.
 - Metrics: `--metrics-addr 127.0.0.1:9090` serves Prometheus text at `/metrics`
   with the scan counters, the tempfail counter and a scan-duration histogram.
-  Leave it empty to disable the listener. The listener has short read and
-  write timeouts. Useful alerts are any increase in
-  `mimefence_milter_unavailable_total` when `unavailable_action=tempfail`, any
-  increase in `mimefence_milter_tempfailed_total`, and a jump in the scan
-  duration histogram.
+  Leave it empty to disable the listener. The listener has short read and write
+  timeouts, and `SIGHUP` moves it when the configured address changes; if the
+  new address cannot be opened, the old listener keeps serving. Useful alerts
+  are any increase in `mimefence_milter_unavailable_total` when
+  `unavailable_action=tempfail`, any increase in
+  `mimefence_milter_tempfailed_total`, and a jump in the scan duration
+  histogram.
 - Startup readiness: `mimefence-milter.service` uses `Type=notify`, and the
   Milter sends `READY=1` after the socket is listening, so Postfix waits for
   the socket.
