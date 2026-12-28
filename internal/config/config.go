@@ -30,13 +30,17 @@ type RecipientPolicy struct {
 // MilterConfig configures the Postfix Milter adapter. Mode is shadow, enforce or quarantine.
 // ScanTimeout is a duration string that bounds one whole scan.
 type MilterConfig struct {
-	Socket            string            `json:"socket"`
-	Mode              string            `json:"mode"`
-	RecipientPolicies []RecipientPolicy `json:"recipient_policies"`
-	ScanTimeout       string            `json:"scan_timeout"`
-	MaxMessageBytes   int               `json:"max_message_bytes"`
-	MaxConnections    int               `json:"max_connections"`
-	AuditLog          string            `json:"audit_log"`
+	Socket                string            `json:"socket"`
+	Mode                  string            `json:"mode"`
+	RecipientPolicies     []RecipientPolicy `json:"recipient_policies"`
+	ScanTimeout           string            `json:"scan_timeout"`
+	MaxMessageBytes       int               `json:"max_message_bytes"`
+	MaxConnections        int               `json:"max_connections"`
+	AuditLog              string            `json:"audit_log"`
+	AuditRedactRecipients bool              `json:"audit_redact_recipients"`
+	MetricsAddr           string            `json:"metrics_addr"`
+	BlockMinSeverity      string            `json:"block_min_severity"`
+	BlockRules            []string          `json:"block_rules"`
 }
 
 // ClassifierConfig configures the optional classifier backend, limits and
@@ -63,11 +67,12 @@ func Default() Config {
 			Thresholds:   classifier.DefaultThresholds(),
 		},
 		Milter: MilterConfig{
-			Socket:          "/var/spool/postfix/mimefence/mimefence.sock",
-			Mode:            policy.ModeShadow,
-			ScanTimeout:     "30s",
-			MaxMessageBytes: policy.DefaultMilterMaxMessageBytes,
-			MaxConnections:  policy.DefaultMilterMaxConnections,
+			Socket:           "/var/spool/postfix/mimefence/mimefence.sock",
+			Mode:             policy.ModeShadow,
+			ScanTimeout:      "30s",
+			MaxMessageBytes:  policy.DefaultMilterMaxMessageBytes,
+			MaxConnections:   policy.DefaultMilterMaxConnections,
+			BlockMinSeverity: "medium",
 		},
 	}
 }
@@ -136,12 +141,23 @@ func Parse(data []byte) (Config, error) {
 	if !policy.ValidMode(cfg.Milter.Mode) {
 		return Config{}, fmt.Errorf("milter mode must be shadow, enforce or quarantine, got %q", cfg.Milter.Mode)
 	}
+	seenPatterns := make(map[string]bool, len(cfg.Milter.RecipientPolicies))
 	for i, rp := range cfg.Milter.RecipientPolicies {
 		if strings.TrimSpace(rp.Match) == "" {
 			return Config{}, fmt.Errorf("milter recipient_policies[%d].match must not be empty", i)
 		}
+		key := strings.ToLower(strings.TrimSpace(rp.Match))
+		if seenPatterns[key] {
+			return Config{}, fmt.Errorf("milter recipient_policies[%d].match duplicates pattern %q", i, rp.Match)
+		}
+		seenPatterns[key] = true
 		if !policy.ValidRecipientMode(rp.Mode) {
 			return Config{}, fmt.Errorf("milter recipient_policies[%d].mode for %q must be skip, shadow, enforce or quarantine, got %q", i, rp.Match, rp.Mode)
+		}
+	}
+	for i, id := range cfg.Milter.BlockRules {
+		if strings.TrimSpace(id) == "" {
+			return Config{}, fmt.Errorf("milter block_rules[%d] must not be empty", i)
 		}
 	}
 	if strings.TrimSpace(cfg.Milter.Socket) == "" {
@@ -165,6 +181,12 @@ func Parse(data []byte) (Config, error) {
 	}
 	if cfg.Milter.MaxConnections == 0 {
 		cfg.Milter.MaxConnections = policy.DefaultMilterMaxConnections
+	}
+	if cfg.Milter.BlockMinSeverity == "" {
+		cfg.Milter.BlockMinSeverity = "medium"
+	}
+	if cfg.Milter.BlockMinSeverity != "medium" && cfg.Milter.BlockMinSeverity != "high" {
+		return Config{}, fmt.Errorf("milter block_min_severity must be medium or high, got %q", cfg.Milter.BlockMinSeverity)
 	}
 	return cfg, nil
 }

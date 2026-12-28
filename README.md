@@ -14,7 +14,10 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
 
 Phases 1 and 2 are done: core scanner, CLI, optional classifier interface,
 chunked bounded runner and optional ONNX Runtime CGO backend. Phase 3 adds the
-shadow Milter adapter, but it is not deployed. The core builds without CGO.
+Milter adapter with shadow, enforce and quarantine modes, audit logging,
+metrics and per-recipient policy, but it is not deployed. The core builds
+without CGO. The scanner also reads text from zip, docx, xlsx and pptx
+attachments with bounded unpacking.
 
 ## Use
 
@@ -74,12 +77,16 @@ runs in `shadow` (default), `enforce` or `quarantine` mode. Shadow mode adds
 informational `X-MIMEFence-*` headers to scanned mail and never changes
 delivery. Enforce mode does the same, but rejects suspicious mail (Milter
 reject, 550) while still letting clean and unavailable mail through.
-Quarantine mode tempfails suspicious mail (Milter tempfail, 450) so the MTA
-can retry delivery later. It never discards mail.
+Quarantine mode adds the same headers and keeps delivery, marking suspicious
+mail with `X-MIMEFence-Mode: quarantine`, `X-MIMEFence-Status: suspicious` and
+`X-MIMEFence-Decision: quarantine` so a Sieve rule can move it to a quarantine
+folder. It never tempfails or discards mail.
 
 ```
 mimefence milter [--config path] [--socket path] [--mode shadow]
   [--scan-timeout duration] [--max-message-bytes n] [--max-connections n]
+  [--audit-log path] [--audit-redact-recipients] [--metrics-addr addr]
+  [--block-min-severity medium|high] [--block-rules ids]
   [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n]
   [--timeout duration] [--total-timeout duration]
 ```
@@ -98,6 +105,25 @@ duration. It never logs message content. An empty value disables it.
   `@domain`, `*@domain`, or `*`. The first match wins for a recipient; across
   recipients the most restrictive mode wins. Mode `skip` means do not scan that
   recipient. If all recipients resolve to `skip`, the message is not scanned.
+  Duplicate patterns are rejected.
+- Enforce threshold: `milter.block_min_severity` is `medium` (default, any
+  finding blocks) or `high`. `milter.block_rules` limits blocking to the listed
+  rule IDs. The status header still reports the true scan status. The decision
+  header and the audit log `decision` field state what the Milter did:
+  `continue` when suspicious mail is below the threshold, `reject` when it
+  blocks, and `quarantine` for suspicious mail in quarantine mode.
+- Audit log privacy and rotation: `milter.audit_redact_recipients` hides local
+  parts (for example `u***@example.org`). Send `SIGHUP` to reopen the audit log
+  after rotation and to reload mode, recipient policy, thresholds, timeouts and
+  limits from the config file. CLI flags still win over the reloaded file.
+- Metrics: `--metrics-addr 127.0.0.1:9090` serves Prometheus text at `/metrics`
+  with the scan counters and a scan-duration histogram. Leave it empty to
+  disable the listener.
+- Startup readiness: `mimefence-milter.service` uses `Type=notify`, and the
+  Milter sends `READY=1` after the socket is listening, so Postfix waits for
+  the socket.
+- Large messages: a body larger than 1 MiB is spilled to a temp file instead
+  of staying in memory, then read back for the scan and removed.
 
 Behavior:
 
@@ -115,6 +141,7 @@ Behavior:
   - `X-MIMEFence-Version: 1`
   - `X-MIMEFence-Mode: shadow`
   - `X-MIMEFence-Status: clean`, `suspicious` or `unavailable`
+  - `X-MIMEFence-Decision: continue`, `reject` or `quarantine`
   - `X-MIMEFence-Findings: <count>`
   - `X-MIMEFence-Rules: <comma-separated rule IDs>` (only when findings exist)
 - Non-external mail is not scanned and gets no `X-MIMEFence-*` result headers.
@@ -205,6 +232,39 @@ holds these settings.
 Do not change the global `smtpd_milters`. This repository does not apply the
 Postfix change. Signed-mail verification through DKIM, Amavis reinjection and
 Dovecot delivery must be checked on the host before enabling it.
+
+## Shadow-to-enforce report
+
+Run the report on an audit log written in shadow mode to see the impact of
+switching to enforce or quarantine:
+
+```bash
+mimefence report --audit-log /var/log/mimefence/audit.jsonl
+```
+
+It prints JSON with events, scanned, clean, suspicious, unavailable, malformed
+line count, and the top rules and recipients behind suspicious mail. It never
+contains message content.
+
+## Sieve example (quarantine mode)
+
+Quarantine mode keeps delivery and marks suspicious mail. A global Sieve rule
+can move it out of the inbox:
+
+```sieve
+require ["fileinto", "mailbox"];
+
+if header :contains "X-MIMEFence-Decision" "quarantine" {
+    if header :contains "X-MIMEFence-Status" "suspicious" {
+        fileinto "Quarantine";
+        stop;
+    }
+}
+```
+
+Create the `Quarantine` mailbox first. The headers are only present when
+Postfix grants add-header action and no sender-supplied reserved header blocked
+them.
 
 ## Continuous integration
 

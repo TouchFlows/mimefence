@@ -17,7 +17,8 @@ const (
 	// ModeEnforce rejects suspicious messages while letting clean/unavailable continue.
 	ModeEnforce = "enforce"
 
-	// ModeQuarantine temporarily rejects suspicious mail (tempfail) so the MTA can retry delivery.
+	// ModeQuarantine keeps delivery of suspicious mail but marks it with the
+	// mode and status headers so a Sieve rule can move it to a quarantine folder.
 	ModeQuarantine = "quarantine"
 
 	// ModeSkip means do not scan the message for this recipient.
@@ -36,8 +37,16 @@ const (
 	HeaderVersionName  = "X-MIMEFence-Version"
 	HeaderModeName     = "X-MIMEFence-Mode"
 	HeaderStatusName   = "X-MIMEFence-Status"
+	HeaderDecisionName = "X-MIMEFence-Decision"
 	HeaderFindingsName = "X-MIMEFence-Findings"
 	HeaderRulesName    = "X-MIMEFence-Rules"
+
+	// Decision values state what the Milter does with the message. They are
+	// separate from the scan status: suspicious mail can still be delivered
+	// when a block threshold is not met.
+	DecisionContinue   = "continue"
+	DecisionReject     = "reject"
+	DecisionQuarantine = "quarantine"
 
 	// SchemaVersion is the version of the X-MIMEFence-* header contract.
 	SchemaVersion = "1"
@@ -172,6 +181,47 @@ func matchPattern(pattern, rcpt string) bool {
 	return false
 }
 
+// severityRank orders finding severities. Unknown severities rank as 0.
+func severityRank(s string) int {
+	switch s {
+	case "", string(verdict.SeverityMedium):
+		return 1
+	case string(verdict.SeverityHigh):
+		return 2
+	default:
+		return 0
+	}
+}
+
+// ShouldBlock reports whether findings meet the block threshold. minSeverity
+// is "medium" (the default, so any finding blocks) or "high". When blockRules
+// is not empty, only findings whose rule ID is listed can block.
+func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []string) bool {
+	min := severityRank(minSeverity)
+	if min == 0 {
+		min = severityRank(string(verdict.SeverityMedium))
+	}
+	var allowed map[string]bool
+	if len(blockRules) > 0 {
+		allowed = make(map[string]bool, len(blockRules))
+		for _, id := range blockRules {
+			if id = strings.TrimSpace(id); id != "" {
+				allowed[id] = true
+			}
+		}
+	}
+	for _, f := range findings {
+		if severityRank(string(f.Severity)) < min {
+			continue
+		}
+		if allowed != nil && !allowed[f.RuleID] {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // IsMIMEFenceHeader reports whether name is in the reserved X-MIMEFence-*
 // namespace. The match is case-insensitive.
 func IsMIMEFenceHeader(name string) bool {
@@ -184,10 +234,32 @@ type Header struct {
 	Value string
 }
 
+// DecisionFor returns the delivery decision for a scan result. thresholdBlock
+// is the ShouldBlock result for the findings. Shadow mode and non-suspicious
+// results always continue. Enforce mode rejects only when thresholdBlock is
+// true; suspicious mail below the threshold still continues. Quarantine mode
+// keeps delivery and marks suspicious mail for a Sieve rule.
+func DecisionFor(mode string, v verdict.Verdict, thresholdBlock bool) string {
+	if v.Status != verdict.StatusSuspicious {
+		return DecisionContinue
+	}
+	switch mode {
+	case ModeEnforce:
+		if thresholdBlock {
+			return DecisionReject
+		}
+		return DecisionContinue
+	case ModeQuarantine:
+		return DecisionQuarantine
+	default:
+		return DecisionContinue
+	}
+}
+
 // HeadersForMode returns the informational headers for a scan performed in
-// the given mode. Values are sanitized and bounded so they cannot inject
-// headers or leak content.
-func HeadersForMode(mode string, v verdict.Verdict) []Header {
+// the given mode. decision must come from DecisionFor. Values are sanitized
+// and bounded so they cannot inject headers or leak content.
+func HeadersForMode(mode string, v verdict.Verdict, decision string) []Header {
 	if mode == "" {
 		mode = ModeShadow
 	}
@@ -195,6 +267,7 @@ func HeadersForMode(mode string, v verdict.Verdict) []Header {
 		{Name: HeaderVersionName, Value: SchemaVersion},
 		{Name: HeaderModeName, Value: mode},
 		{Name: HeaderStatusName, Value: statusValue(v.Status)},
+		{Name: HeaderDecisionName, Value: decisionValue(decision)},
 		{Name: HeaderFindingsName, Value: strconv.Itoa(len(v.Findings))},
 	}
 	if rules := ruleList(v.Findings); rules != "" {
@@ -206,7 +279,16 @@ func HeadersForMode(mode string, v verdict.Verdict) []Header {
 // ShadowHeaders returns the informational headers for a shadow scan. Values
 // are sanitized and bounded so they cannot inject headers or leak content.
 func ShadowHeaders(v verdict.Verdict) []Header {
-	return HeadersForMode(ModeShadow, v)
+	return HeadersForMode(ModeShadow, v, DecisionContinue)
+}
+
+func decisionValue(decision string) string {
+	switch decision {
+	case DecisionContinue, DecisionReject, DecisionQuarantine:
+		return decision
+	default:
+		return DecisionContinue
+	}
 }
 
 func statusValue(status verdict.Status) string {

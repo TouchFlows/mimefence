@@ -65,6 +65,7 @@ func TestShadowHeaders(t *testing.T) {
 		HeaderVersionName:  SchemaVersion,
 		HeaderModeName:     ModeShadow,
 		HeaderStatusName:   string(verdict.StatusSuspicious),
+		HeaderDecisionName: DecisionContinue,
 		HeaderFindingsName: "3",
 		HeaderRulesName:    "PI-001,CLF-001",
 	}
@@ -101,6 +102,62 @@ func TestShadowHeadersCleanAndUnavailable(t *testing.T) {
 			if h.Name == HeaderStatusName && h.Value != string(verdict.StatusUnavailable) {
 				t.Fatalf("status %q reported as %q, want unavailable", status, h.Value)
 			}
+		}
+	}
+}
+
+func TestDecisionFor(t *testing.T) {
+	suspicious := verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityMedium}})
+	clean := verdict.New(nil)
+	unavailable := verdict.Unavailable()
+	tests := []struct {
+		name           string
+		mode           string
+		v              verdict.Verdict
+		thresholdBlock bool
+		want           string
+	}{
+		{"shadow suspicious", ModeShadow, suspicious, true, DecisionContinue},
+		{"shadow suspicious below threshold", ModeShadow, suspicious, false, DecisionContinue},
+		{"enforce suspicious blocked", ModeEnforce, suspicious, true, DecisionReject},
+		{"enforce suspicious below threshold", ModeEnforce, suspicious, false, DecisionContinue},
+		{"enforce clean", ModeEnforce, clean, false, DecisionContinue},
+		{"enforce unavailable", ModeEnforce, unavailable, false, DecisionContinue},
+		{"quarantine suspicious", ModeQuarantine, suspicious, true, DecisionQuarantine},
+		{"quarantine suspicious below threshold", ModeQuarantine, suspicious, false, DecisionQuarantine},
+		{"quarantine clean", ModeQuarantine, clean, false, DecisionContinue},
+		{"unknown mode suspicious", "bogus", suspicious, true, DecisionContinue},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DecisionFor(tc.mode, tc.v, tc.thresholdBlock); got != tc.want {
+				t.Fatalf("DecisionFor(%q, %s, %v) = %q, want %q", tc.mode, tc.v.Status, tc.thresholdBlock, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHeadersIncludeDecision(t *testing.T) {
+	suspicious := verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityHigh}})
+	headers := HeadersForMode(ModeEnforce, suspicious, DecisionReject)
+	want := map[string]string{
+		HeaderModeName:     ModeEnforce,
+		HeaderStatusName:   string(verdict.StatusSuspicious),
+		HeaderDecisionName: DecisionReject,
+	}
+	got := make(map[string]string, len(headers))
+	for _, h := range headers {
+		got[h.Name] = h.Value
+	}
+	for name, value := range want {
+		if got[name] != value {
+			t.Fatalf("%s = %q, want %q (headers: %+v)", name, got[name], value, headers)
+		}
+	}
+	// An unknown decision is reported as continue, never as an unchecked value.
+	for _, h := range HeadersForMode(ModeEnforce, suspicious, "bogus") {
+		if h.Name == HeaderDecisionName && h.Value != DecisionContinue {
+			t.Fatalf("unknown decision reported as %q, want continue", h.Value)
 		}
 	}
 }
@@ -168,6 +225,33 @@ func TestResolveRecipientMode(t *testing.T) {
 			got := ResolveRecipientMode(tc.recipients, r, tc.defaultMode)
 			if got != tc.want {
 				t.Fatalf("ResolveRecipientMode(%v) = %q, want %q", tc.recipients, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestShouldBlock(t *testing.T) {
+	medium := []verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityMedium}}
+	high := []verdict.Finding{{RuleID: "PI-002", Severity: verdict.SeverityHigh}}
+	tests := []struct {
+		name     string
+		findings []verdict.Finding
+		min      string
+		rules    []string
+		want     bool
+	}{
+		{"no findings", nil, "medium", nil, false},
+		{"default any medium blocks", medium, "", nil, true},
+		{"high threshold skips medium", medium, "high", nil, false},
+		{"high threshold blocks high", high, "high", nil, true},
+		{"listed rule blocks", medium, "medium", []string{"PI-001"}, true},
+		{"unlisted rule does not block", medium, "medium", []string{"CLF-001"}, false},
+		{"unknown severity does not block", []verdict.Finding{{RuleID: "X", Severity: "low"}}, "medium", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ShouldBlock(tc.findings, tc.min, tc.rules); got != tc.want {
+				t.Fatalf("ShouldBlock = %v, want %v", got, tc.want)
 			}
 		})
 	}

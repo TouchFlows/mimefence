@@ -385,6 +385,7 @@ func TestShadowCleanMessage(t *testing.T) {
 		policy.HeaderVersionName:  policy.SchemaVersion,
 		policy.HeaderModeName:     policy.ModeShadow,
 		policy.HeaderStatusName:   string(verdict.StatusClean),
+		policy.HeaderDecisionName: policy.DecisionContinue,
 		policy.HeaderFindingsName: "0",
 	}
 	for name, value := range want {
@@ -662,9 +663,11 @@ func TestRunCreatesRestrictedSocketAndRemovesIt(t *testing.T) {
 	stale.(*net.UnixListener).SetUnlinkOnClose(false)
 	stale.Close()
 
+	ready := make(chan struct{}, 1)
 	srv, err := New(Config{
 		Socket: sock,
 		Scan:   func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+		Ready:  func() { ready <- struct{}{} },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -674,6 +677,11 @@ func TestRunCreatesRestrictedSocketAndRemovesIt(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
 
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ready was not called")
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		conn, err := net.Dial("unix", sock)

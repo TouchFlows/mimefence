@@ -301,6 +301,13 @@ verify_delivered() {
         clean|suspicious|unavailable) ;;
         *) fail "invalid X-MIMEFence-Status: $status" ;;
     esac
+    [ "$(header_count "$message" 'X-MIMEFence-Decision')" -eq 1 ] || fail "expected exactly one X-MIMEFence-Decision header"
+    local decision
+    decision=$(header_value "$message" 'X-MIMEFence-Decision')
+    case "$decision" in
+        continue|reject|quarantine) ;;
+        *) fail "invalid X-MIMEFence-Decision: $decision" ;;
+    esac
     [ "$(header_count "$message" 'X-MIMEFence-Findings')" -eq 1 ] || fail "expected exactly one X-MIMEFence-Findings header"
     local findings
     findings=$(header_value "$message" 'X-MIMEFence-Findings')
@@ -517,6 +524,8 @@ if [ "$MODE" = "enforce" ]; then
     verify_delivered "$clean_msg" "enforce"
     clean_status=$(header_value "$clean_msg" 'X-MIMEFence-Status')
     [ "$clean_status" = "clean" ] || fail "clean message status = $clean_status, want clean"
+    clean_decision=$(header_value "$clean_msg" 'X-MIMEFence-Decision')
+    [ "$clean_decision" = "continue" ] || fail "clean message decision = $clean_decision, want continue"
 
     if [ "$SEND_ENABLED" = "1" ]; then
         note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect rejection"
@@ -539,7 +548,7 @@ if [ "$MODE" = "enforce" ]; then
     note "Enforce check passed: suspicious message not delivered"
 fi
 
-# --- Quarantine mode: clean delivered, suspicious tempfailed --------------
+# --- Quarantine mode: clean and suspicious delivered, suspicious tagged ---
 
 if [ "$MODE" = "quarantine" ]; then
     if [ "$SEND_ENABLED" = "1" ]; then
@@ -558,24 +567,21 @@ if [ "$MODE" = "quarantine" ]; then
     [ "$clean_status" = "clean" ] || fail "clean message status = $clean_status, want clean"
 
     if [ "$SEND_ENABLED" = "1" ]; then
-        note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect tempfail"
-        set +e
-        send_signed_message "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"
-        send_rc=$?
-        set -e
-        if [ "$send_rc" -eq 0 ]; then
-            if susp_msg=$(wait_for_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT" 10); then
-                fail "suspicious message was delivered immediately in quarantine mode: $susp_msg"
-            fi
-            note "Suspicious message accepted but not delivered within 10s (deferred)"
-        else
-            note "Suspicious message tempfailed as expected (send rc=$send_rc)"
+        note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect delivered and tagged"
+        if ! send_signed_message "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"; then
+            fail "failed to send suspicious signed test mail in quarantine mode"
         fi
-        if susp_msg=$(find_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT"); then
-            fail "suspicious message present in mailbox in quarantine mode: $susp_msg"
+        if ! susp_msg=$(wait_for_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT" "$TIMEOUT"); then
+            fail "no delivered suspicious message found in $MAILBOX_DIR"
         fi
+        susp_mode=$(header_value "$susp_msg" 'X-MIMEFence-Mode')
+        susp_status=$(header_value "$susp_msg" 'X-MIMEFence-Status')
+        susp_decision=$(header_value "$susp_msg" 'X-MIMEFence-Decision')
+        [ "$susp_mode" = "quarantine" ] || fail "suspicious message mode = $susp_mode, want quarantine"
+        [ "$susp_status" = "suspicious" ] || fail "suspicious message status = $susp_status, want suspicious"
+        [ "$susp_decision" = "quarantine" ] || fail "suspicious message decision = $susp_decision, want quarantine"
     fi
-    note "Quarantine check passed: suspicious message not delivered"
+    note "Quarantine check passed: suspicious message delivered and tagged for Sieve"
 fi
 
 # --- Service and socket ----------------------------------------------------
