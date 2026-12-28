@@ -15,7 +15,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
-const reportUsage = "usage: mimefence report --audit-log path"
+const reportUsage = "usage: mimefence report --audit-log path [--block-min-severity medium|high] [--block-rules ids]"
 
 // countEntry is one ranked item in a report.
 type countEntry struct {
@@ -29,6 +29,15 @@ type scoreRange struct {
 	Count int     `json:"count"`
 	Min   float64 `json:"min"`
 	Max   float64 `json:"max"`
+}
+
+// reportSimulation shows how many audited suspicious messages would be
+// blocked under proposed enforce settings.
+type reportSimulation struct {
+	MinSeverity     string   `json:"min_severity"`
+	BlockRules      []string `json:"block_rules,omitempty"`
+	WouldBlock      int      `json:"would_block"`
+	UnknownSeverity int      `json:"unknown_severity,omitempty"`
 }
 
 // auditReport summarizes an audit log to show the impact of switching from
@@ -45,6 +54,13 @@ type auditReport struct {
 	RuleCounts    []countEntry          `json:"rule_counts,omitempty"`
 	ScoreRanges   map[string]scoreRange `json:"score_ranges,omitempty"`
 	TopRecipients []countEntry          `json:"top_recipients,omitempty"`
+	Simulation    *reportSimulation     `json:"simulation,omitempty"`
+}
+
+type reportOptions struct {
+	simulate    bool
+	minSeverity string
+	blockRules  []string
 }
 
 const maxReportItems = 10
@@ -53,6 +69,8 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	auditLogFlag := fs.String("audit-log", "", "path to the audit log file (JSON lines)")
+	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: minimum finding severity that blocks mail: medium or high")
+	blockRulesFlag := fs.String("block-rules", "", "simulate blocking: comma-separated rule IDs that block mail; empty allows all rules")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -64,6 +82,27 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "mimefence: report: --audit-log is required")
 		return 2
 	}
+	set := make(map[string]bool)
+	fs.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
+	var opts reportOptions
+	if set["block-min-severity"] || set["block-rules"] {
+		opts.simulate = true
+		opts.minSeverity = "medium"
+		if set["block-min-severity"] {
+			if *blockMinSeverityFlag != "medium" && *blockMinSeverityFlag != "high" {
+				fmt.Fprintf(stderr, "mimefence: report: --block-min-severity must be medium or high, got %q\n", *blockMinSeverityFlag)
+				return 2
+			}
+			opts.minSeverity = *blockMinSeverityFlag
+		}
+		if set["block-rules"] {
+			for _, id := range strings.Split(*blockRulesFlag, ",") {
+				if id = strings.TrimSpace(id); id != "" {
+					opts.blockRules = append(opts.blockRules, id)
+				}
+			}
+		}
+	}
 	f, err := os.Open(*auditLogFlag)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: report: %v\n", err)
@@ -71,7 +110,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	defer f.Close()
 
-	report, err := summarizeAuditLog(f)
+	report, err := summarizeAuditLogWithOptions(f, opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: report: %v\n", err)
 		return 2
@@ -92,11 +131,19 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 // rules behind suspicious mail, rule hits over all scanned mail, raw classifier
 // score ranges and recipients. Bad lines are skipped and counted.
 func summarizeAuditLog(r io.Reader) (auditReport, error) {
+	return summarizeAuditLogWithOptions(r, reportOptions{})
+}
+
+func summarizeAuditLogWithOptions(r io.Reader, opts reportOptions) (auditReport, error) {
 	report := auditReport{}
 	rules := make(map[string]int)
 	ruleCounts := make(map[string]int)
 	scoreRanges := make(map[string]scoreRange)
 	recipients := make(map[string]int)
+	var sim reportSimulation
+	if opts.simulate {
+		sim = reportSimulation{MinSeverity: opts.minSeverity, BlockRules: opts.blockRules}
+	}
 
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -147,6 +194,15 @@ func summarizeAuditLog(r io.Reader) (auditReport, error) {
 					recipients[rcpt]++
 				}
 			}
+			if opts.simulate {
+				blocked, unknown := wouldBlock(e, opts)
+				if blocked {
+					sim.WouldBlock++
+				}
+				if unknown {
+					sim.UnknownSeverity++
+				}
+			}
 		case string(verdict.StatusUnavailable):
 			report.Unavailable++
 		}
@@ -160,7 +216,51 @@ func summarizeAuditLog(r io.Reader) (auditReport, error) {
 		report.ScoreRanges = scoreRanges
 	}
 	report.TopRecipients = topCounts(recipients)
+	if opts.simulate {
+		report.Simulation = &sim
+	}
 	return report, nil
+}
+
+// wouldBlock reports whether an audit event would be rejected under the
+// proposed enforce settings. Legacy events without max_severity count as
+// medium; for a high threshold they are unknown instead.
+func wouldBlock(e telemetry.AuditEvent, opts reportOptions) (blocked bool, unknown bool) {
+	if len(opts.blockRules) > 0 {
+		found := false
+		for _, id := range strings.Split(e.Rules, ",") {
+			id = strings.TrimSpace(id)
+			for _, want := range opts.blockRules {
+				if id == want {
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+		if !found {
+			return false, false
+		}
+	}
+	sev := strings.ToLower(strings.TrimSpace(e.MaxSeverity))
+	switch sev {
+	case "high":
+		return true, false
+	case "medium":
+		if opts.minSeverity == "high" {
+			return false, false
+		}
+		return true, false
+	case "":
+		if opts.minSeverity == "high" {
+			return false, true
+		}
+		return true, false
+	default:
+		return false, true
+	}
 }
 
 func splitRules(value string) []string {
