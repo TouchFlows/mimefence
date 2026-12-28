@@ -12,22 +12,31 @@ import (
 	"time"
 )
 
+// AuditFinding is the rule ID and severity of one finding. It lets reports
+// simulate block rules on saved audit logs.
+type AuditFinding struct {
+	RuleID   string `json:"rule_id"`
+	Severity string `json:"severity,omitempty"`
+}
+
 // AuditEvent is one structured record of a Milter scan decision. It contains
 // no message content.
 type AuditEvent struct {
-	Time         string             `json:"time"`
-	QueueID      string             `json:"queue_id,omitempty"`
-	External     bool               `json:"external"`
-	Mode         string             `json:"mode,omitempty"`
-	Recipients   []string           `json:"recipients,omitempty"`
-	Scanned      bool               `json:"scanned"`
-	Status       string             `json:"status,omitempty"`
-	Findings     int                `json:"findings,omitempty"`
-	Rules        string             `json:"rules,omitempty"`
-	Scores       map[string]float64 `json:"scores,omitempty"`
-	DurationMs   int64              `json:"duration_ms,omitempty"`
-	Decision     string             `json:"decision"`
-	HeadersAdded bool               `json:"headers_added,omitempty"`
+	Time           string             `json:"time"`
+	QueueID        string             `json:"queue_id,omitempty"`
+	External       bool               `json:"external"`
+	Mode           string             `json:"mode,omitempty"`
+	Recipients     []string           `json:"recipients,omitempty"`
+	Scanned        bool               `json:"scanned"`
+	Status         string             `json:"status,omitempty"`
+	Findings       int                `json:"findings,omitempty"`
+	Rules          string             `json:"rules,omitempty"`
+	MaxSeverity    string             `json:"max_severity,omitempty"`
+	FindingDetails []AuditFinding     `json:"finding_details,omitempty"`
+	Scores         map[string]float64 `json:"scores,omitempty"`
+	DurationMs     int64              `json:"duration_ms,omitempty"`
+	Decision       string             `json:"decision"`
+	HeadersAdded   bool               `json:"headers_added,omitempty"`
 }
 
 // AuditLogger writes AuditEvent records as JSON lines to an io.Writer.
