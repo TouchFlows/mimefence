@@ -2,7 +2,9 @@
 #
 # Host smoke check for the MIMEFence port-25 Milter.
 #
-# Run this as root on the mail host after installing MIMEFence. It sends a
+# Run this as root on the mail host after installing MIMEFence (for example
+# with `sudo env RECIPIENT=... MAILBOX_DIR=... ./docs/smoke-signed-mail.sh`).
+# It sends a
 # DKIM-signed test message through port 25, waits for Dovecot delivery, and
 # checks the delivered message plus the surrounding Postfix, OpenDKIM,
 # OpenDMARC, Amavis and Dovecot path. It does not change Postfix
@@ -33,12 +35,18 @@
 #   SERVICE       systemd service name
 #
 # Example:
+#   sudo env \
 #   RECIPIENT=user@example.com \
 #   MAILBOX_DIR=/var/vmail/vmail1/example.com/user/Maildir/new \
 #   MODE=enforce \
 #   ./docs/smoke-signed-mail.sh
 
 set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "FAIL: run this script as root (for example: sudo env RECIPIENT=... MAILBOX_DIR=... $0)" >&2
+    exit 1
+fi
 
 RECIPIENT="${RECIPIENT:?set RECIPIENT to the test recipient}"
 MAILBOX_DIR="${MAILBOX_DIR:-}"
