@@ -243,8 +243,10 @@ mimefence report --audit-log /var/log/mimefence/audit.jsonl
 ```
 
 It prints JSON with events, scanned, clean, suspicious, unavailable, malformed
-line count, and the top rules and recipients behind suspicious mail. It never
-contains message content.
+line count, the top rules and recipients behind suspicious mail, full rule
+counts over scanned mail, and the count, min and max of each recorded raw
+classifier score (for example `attack` and `harmful`). It never contains
+message content.
 
 ## Sieve example (quarantine mode)
 
