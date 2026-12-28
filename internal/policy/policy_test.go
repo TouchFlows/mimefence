@@ -264,6 +264,28 @@ func TestValidUnavailableAction(t *testing.T) {
 	}
 }
 
+func TestRuleIDWarnings(t *testing.T) {
+	tests := []struct {
+		name string
+		ids  []string
+		want string
+	}{
+		{"none", nil, ""},
+		{"known IDs", []string{"PI-001", " CLF-001 ", "UNI-TAG", "PI-009"}, ""},
+		{"unknown", []string{"BAD-001"}, `unknown rule ID "BAD-001"`},
+		{"duplicate", []string{"PI-001", " PI-001 "}, `duplicate rule ID "PI-001"`},
+		{"unknown and duplicate in order", []string{"BAD-001", "BAD-001", "PI-002", "PI-002"}, `unknown rule ID "BAD-001"|duplicate rule ID "BAD-001"|duplicate rule ID "PI-002"`},
+		{"empty skipped", []string{"", "  "}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := strings.Join(RuleIDWarnings(tc.ids), "|"); got != tc.want {
+				t.Fatalf("RuleIDWarnings(%v) = %q, want %q", tc.ids, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBlockingRuleIDs(t *testing.T) {
 	findings := []verdict.Finding{
 		{RuleID: "", Severity: verdict.SeverityMedium},

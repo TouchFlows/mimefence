@@ -109,6 +109,9 @@ func TestReportCommand(t *testing.T) {
 	if r := report.ScoreRanges["attack"]; r.Count != 1 || r.Min != 2.5 || r.Max != 2.5 {
 		t.Fatalf("attack range = %+v", r)
 	}
+	if !strings.Contains(stdout.String(), `"empty_rule_id_findings"`) {
+		t.Fatalf("stdout missing empty_rule_id_findings: %s", stdout.String())
+	}
 }
 
 func TestSummarizeAuditLogSimulation(t *testing.T) {
@@ -293,6 +296,102 @@ func equalThreshold(a, b reportThreshold) bool {
 	return true
 }
 
+func TestSummarizeAuditLogTimeFilter(t *testing.T) {
+	input := strings.Join([]string{
+		`{"time":"2026-12-27T23:59:59Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
+		`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"time":"2026-12-28T12:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high","decision":"continue"}`,
+		`{"time":"2026-12-28T23:59:59Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"medium","decision":"continue"}`,
+		`{"time":"2026-12-29T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-009","max_severity":"high","decision":"reject"}`,
+	}, "\n")
+	since, err := parseReportTime("2026-12-28", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until, err := parseReportTime("2026-12-28", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := summarizeAuditLogWithOptions(strings.NewReader(input), reportOptions{
+		simulate:    true,
+		minSeverity: "high",
+		since:       since,
+		until:       until,
+	})
+	if err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	if report.Events != 3 || report.Scanned != 3 || report.Suspicious != 3 || report.Clean != 0 {
+		t.Fatalf("counts = %+v", report)
+	}
+	if len(report.RuleCounts) != 2 || report.RuleCounts[0] != (countEntry{Key: "PI-001", Count: 2}) || report.RuleCounts[1] != (countEntry{Key: "PI-002", Count: 1}) {
+		t.Fatalf("rule counts = %+v", report.RuleCounts)
+	}
+	if report.Simulation == nil || report.Simulation.WouldBlock != 2 {
+		t.Fatalf("simulation = %+v", report.Simulation)
+	}
+	wantDaily := []reportDailyBlock{{Date: "2026-12-28", Suspicious: 3, WouldBlock: 2, Rejected: 1}}
+	if len(report.Simulation.DailyBlockTrend) != len(wantDaily) || report.Simulation.DailyBlockTrend[0] != wantDaily[0] {
+		t.Fatalf("daily block trend = %+v, want %+v", report.Simulation.DailyBlockTrend, wantDaily)
+	}
+
+	since, err = parseReportTime("2026-12-28T01:00:00Z", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until, err = parseReportTime("2026-12-28T23:00:00Z", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, err := summarizeAuditLogWithOptions(strings.NewReader(input), reportOptions{
+		simulate:    true,
+		minSeverity: "high",
+		since:       since,
+		until:       until,
+	})
+	if err != nil {
+		t.Fatalf("summarize timestamp range: %v", err)
+	}
+	if filtered.Events != 1 || filtered.Suspicious != 1 || filtered.Simulation == nil || filtered.Simulation.WouldBlock != 1 {
+		t.Fatalf("timestamp filtered report = %+v simulation = %+v", filtered, filtered.Simulation)
+	}
+}
+
+func TestSummarizeAuditLogDailyBlockTrend(t *testing.T) {
+	input := strings.Join([]string{
+		`{"time":"2026-12-29T10:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"time":"2026-12-28T10:00:00Z","scanned":true,"status":"suspicious","rules":"CLF-001","max_severity":"medium","decision":"reject"}`,
+		`{"time":"2026-12-29T11:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"medium","decision":"continue"}`,
+		`{"time":"2026-12-28T11:00:00Z","scanned":true,"status":"clean"}`,
+		`{"time":"2026-12-30T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-009","max_severity":"high","decision":"reject"}`,
+	}, "\n")
+	report, err := summarizeAuditLogWithOptions(strings.NewReader(input), reportOptions{
+		simulate:    true,
+		minSeverity: "high",
+	})
+	if err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	if report.Suspicious != 5 || report.Clean != 1 {
+		t.Fatalf("counts = %+v", report)
+	}
+	want := []reportDailyBlock{
+		{Date: "2026-12-28", Suspicious: 1, WouldBlock: 0, Rejected: 1},
+		{Date: "2026-12-29", Suspicious: 2, WouldBlock: 1, Rejected: 1},
+		{Date: "2026-12-30", Suspicious: 1, WouldBlock: 1, Rejected: 1},
+	}
+	if len(report.Simulation.DailyBlockTrend) != len(want) {
+		t.Fatalf("daily block trend = %+v, want %+v", report.Simulation.DailyBlockTrend, want)
+	}
+	for i := range want {
+		if report.Simulation.DailyBlockTrend[i] != want[i] {
+			t.Fatalf("daily block trend[%d] = %+v, want %+v", i, report.Simulation.DailyBlockTrend[i], want[i])
+		}
+	}
+}
+
 func TestSummarizeAuditLogSimulationCandidateBlockRules(t *testing.T) {
 	input := strings.Join([]string{
 		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"PI-001","severity":"medium"}]}`,
@@ -363,6 +462,53 @@ func TestSummarizeAuditLogSimulationCandidateBlockRules(t *testing.T) {
 			if got.Thresholds[j] != w.Thresholds[j] {
 				t.Fatalf("candidate[%d].thresholds[%d] = %+v, want %+v", i, j, got.Thresholds[j], w.Thresholds[j])
 			}
+		}
+	}
+}
+
+func TestSummarizeAuditLogEmptyRuleIDFindings(t *testing.T) {
+	input := strings.Join([]string{
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"","severity":"high"},{"rule_id":"PI-001","severity":"medium"},{"rule_id":"  ","severity":"low"}]}`,
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"","severity":"medium"}]}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high"}`,
+		`{"scanned":false,"status":"suspicious","finding_details":[{"rule_id":"","severity":"high"}]}`,
+	}, "\n")
+	report, err := summarizeAuditLog(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	if report.EmptyRuleIDFindings != 3 {
+		t.Fatalf("empty_rule_id_findings = %d, want 3", report.EmptyRuleIDFindings)
+	}
+}
+
+func TestReportCommandWarnsOnRuleIDProblems(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(path, []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runContext(context.Background(), []string{
+		"report", "--audit-log", path,
+		"--block-rules", "PI-001,BAD-001,PI-001",
+		"--candidate-block-rules", "CLF-001,BAD-002",
+		"--candidate-block-rules", "PI-002,PI-002",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	var report auditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (stdout %q)", err, stdout.String())
+	}
+	for _, want := range []string{
+		`mimefence: report: --block-rules: unknown rule ID "BAD-001"`,
+		`mimefence: report: --block-rules: duplicate rule ID "PI-001"`,
+		`mimefence: report: --candidate-block-rules: unknown rule ID "BAD-002"`,
+		`mimefence: report: --candidate-block-rules: duplicate rule ID "PI-002"`,
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 		}
 	}
 }
@@ -568,6 +714,41 @@ func TestReportCommandCandidateBlockRulesFlags(t *testing.T) {
 	}
 }
 
+func TestReportCommandTimeFilter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	data := strings.Join([]string{
+		`{"time":"2026-12-27T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
+		`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"time":"2026-12-28T12:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"medium","decision":"continue"}`,
+		`{"time":"2026-12-29T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high","decision":"reject"}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high","decision":"reject"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runContext(context.Background(), []string{
+		"report", "--audit-log", path, "--since", "2026-12-28", "--until", "2026-12-28", "--block-min-severity", "high",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	var report auditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (stdout %q)", err, stdout.String())
+	}
+	if report.Events != 2 || report.Suspicious != 2 || report.Simulation == nil || report.Simulation.WouldBlock != 1 {
+		t.Fatalf("report = %+v simulation = %+v", report, report.Simulation)
+	}
+	wantDaily := []reportDailyBlock{{Date: "2026-12-28", Suspicious: 2, WouldBlock: 1, Rejected: 1}}
+	if len(report.Simulation.DailyBlockTrend) != len(wantDaily) || report.Simulation.DailyBlockTrend[0] != wantDaily[0] {
+		t.Fatalf("daily block trend = %+v, want %+v", report.Simulation.DailyBlockTrend, wantDaily)
+	}
+	if !strings.Contains(stdout.String(), `"daily_block_trend"`) || !strings.Contains(stdout.String(), `"date": "2026-12-28"`) || !strings.Contains(stdout.String(), `"rejected": 1`) {
+		t.Fatalf("stdout missing daily block trend: %s", stdout.String())
+	}
+}
+
 func TestReportCommandRejectsBadSimulationFlags(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	if err := os.WriteFile(path, []byte(""), 0o644); err != nil {
@@ -576,6 +757,10 @@ func TestReportCommandRejectsBadSimulationFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"report", "--audit-log", path, "--block-min-severity", "low"},
 		{"report", "--audit-log", path, "extra"},
+		{"report", "--audit-log", path, "--since", "not-a-date"},
+		{"report", "--audit-log", path, "--until", "2026-13-40"},
+		{"report", "--audit-log", path, "--since", "2026-12-29", "--until", "2026-12-28"},
+		{"report", "--audit-log", path, "--since", ""},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := runContext(context.Background(), args, &stdout, &stderr)

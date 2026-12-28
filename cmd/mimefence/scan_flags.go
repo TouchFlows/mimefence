@@ -8,6 +8,7 @@ import (
 
 	"github.com/TouchFlows/mimefence/internal/config"
 	"github.com/TouchFlows/mimefence/internal/inspect"
+	"github.com/TouchFlows/mimefence/internal/policy"
 )
 
 type scanFlags struct {
@@ -41,6 +42,12 @@ func loadConfig(path string) (config.Config, error) {
 		return config.Config{}, fmt.Errorf("config: %w", err)
 	}
 	return cfg, nil
+}
+
+func warnRuleIDProblems(w io.Writer, source string, ruleIDs []string) {
+	for _, warning := range policy.RuleIDWarnings(ruleIDs) {
+		fmt.Fprintf(w, "mimefence: %s: %s\n", source, warning)
+	}
 }
 
 func resolveScanner(cfg config.Config, fs *flag.FlagSet, f *scanFlags, strict ...bool) (inspect.Options, io.Closer, error) {
