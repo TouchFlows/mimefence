@@ -24,6 +24,7 @@ type AuditEvent struct {
 	Status       string             `json:"status,omitempty"`
 	Findings     int                `json:"findings,omitempty"`
 	Rules        string             `json:"rules,omitempty"`
+	MaxSeverity  string             `json:"max_severity,omitempty"`
 	Scores       map[string]float64 `json:"scores,omitempty"`
 	DurationMs   int64              `json:"duration_ms,omitempty"`
 	Decision     string             `json:"decision"`

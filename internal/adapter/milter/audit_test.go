@@ -54,6 +54,9 @@ func TestAuditLogCleanExternal(t *testing.T) {
 	if e.Findings != 0 {
 		t.Fatalf("findings = %d", e.Findings)
 	}
+	if e.MaxSeverity != "" {
+		t.Fatalf("max severity = %q, want empty for clean", e.MaxSeverity)
+	}
 	if e.Decision != policy.DecisionContinue {
 		t.Fatalf("decision = %q", e.Decision)
 	}
@@ -162,6 +165,9 @@ func TestAuditLogEnforceReject(t *testing.T) {
 	if events[0].Status != string(verdict.StatusSuspicious) {
 		t.Fatalf("status = %q", events[0].Status)
 	}
+	if events[0].MaxSeverity != string(verdict.SeverityHigh) {
+		t.Fatalf("max severity = %q, want high", events[0].MaxSeverity)
+	}
 }
 
 func TestAuditLogQuarantineTagsMessage(t *testing.T) {
@@ -191,6 +197,9 @@ func TestAuditLogQuarantineTagsMessage(t *testing.T) {
 	defer mu.Unlock()
 	if len(events) != 1 || events[0].Decision != policy.DecisionQuarantine {
 		t.Fatalf("events = %+v", events)
+	}
+	if events[0].MaxSeverity != string(verdict.SeverityHigh) {
+		t.Fatalf("max severity = %q, want high", events[0].MaxSeverity)
 	}
 }
 
