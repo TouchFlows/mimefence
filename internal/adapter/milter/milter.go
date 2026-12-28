@@ -1,10 +1,11 @@
 // Package milter implements a Postfix before-queue Milter adapter for
 // MIMEFence. It depends on the inspection core and never the reverse.
 //
-// The adapter is external-inbound only and shadow mode only: it adds
-// informational X-MIMEFence-* headers to scanned messages and always lets
-// delivery continue. A scanner error, timeout or protocol failure never
-// rejects or defers a message.
+// The adapter handles external inbound mail only. In shadow mode it adds
+// informational X-MIMEFence-* headers. In enforce mode it rejects suspicious
+// mail that meets the block threshold. In quarantine mode it keeps delivery
+// and tags suspicious mail for a Sieve rule. A scanner error, timeout or
+// protocol failure never rejects or defers a message.
 package milter
 
 import (
@@ -92,6 +93,11 @@ type Config struct {
 	Scan ScanFunc
 	// Logf receives safe operational logs. Message content is never logged.
 	Logf func(format string, args ...any)
+	// BlockMinSeverity is the minimum finding severity that blocks mail in
+	// enforce mode: "medium" (default, so any finding blocks) or "high".
+	BlockMinSeverity string
+	// BlockRules limits blocking to these rule IDs. Empty allows all rules.
+	BlockRules []string
 	// AuditLog receives one structured audit record per handled message. Nil
 	// disables audit logging. Message content is never included. Custom
 	// callbacks must be safe for concurrent use: they are called from one
@@ -112,7 +118,7 @@ type metrics struct {
 	suspicious  uint64
 	unavailable uint64
 	rejected    uint64
-	tempfailed  uint64
+	quarantined uint64
 }
 
 // Metrics is a snapshot of server counters.
@@ -122,7 +128,7 @@ type Metrics struct {
 	Suspicious  uint64
 	Unavailable uint64
 	Rejected    uint64
-	Tempfailed  uint64
+	Quarantined uint64
 }
 
 // New validates cfg and returns a server.
@@ -159,6 +165,12 @@ func New(cfg Config) (*Server, error) {
 	if cfg.MaxConnections == 0 {
 		cfg.MaxConnections = policy.DefaultMilterMaxConnections
 	}
+	if cfg.BlockMinSeverity == "" {
+		cfg.BlockMinSeverity = string(verdict.SeverityMedium)
+	}
+	if cfg.BlockMinSeverity != string(verdict.SeverityMedium) && cfg.BlockMinSeverity != string(verdict.SeverityHigh) {
+		return nil, fmt.Errorf("block min severity must be medium or high, got %q", cfg.BlockMinSeverity)
+	}
 	if cfg.Scan == nil {
 		cfg.Scan = func(context.Context, []byte) verdict.Verdict {
 			return verdict.Unavailable()
@@ -181,7 +193,7 @@ func (s *Server) Metrics() Metrics {
 		Suspicious:  atomic.LoadUint64(&s.metrics.suspicious),
 		Unavailable: atomic.LoadUint64(&s.metrics.unavailable),
 		Rejected:    atomic.LoadUint64(&s.metrics.rejected),
-		Tempfailed:  atomic.LoadUint64(&s.metrics.tempfailed),
+		Quarantined: atomic.LoadUint64(&s.metrics.quarantined),
 	}
 }
 
@@ -618,28 +630,23 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			atomic.AddUint64(&s.server.metrics.unavailable, 1)
 		}
 	}
-	// In enforce/quarantine mode, suspicious mail is rejected/tempfailed; everything else continues.
+	// Enforce mode rejects suspicious mail that meets the block threshold.
+	// Quarantine mode keeps delivery and relies on the X-MIMEFence-Mode and
+	// X-MIMEFence-Status headers so a Sieve rule can move the message to a
+	// quarantine folder. Everything else continues.
 	action := "continue"
-	if scan && v.Status == verdict.StatusSuspicious {
-		switch mode {
-		case policy.ModeEnforce:
-			atomic.AddUint64(&s.server.metrics.rejected, 1)
-			action = "reject"
-			if err := s.writePacket(respReject, nil); err != nil {
-				return err
-			}
-		case policy.ModeQuarantine:
-			atomic.AddUint64(&s.server.metrics.tempfailed, 1)
-			action = "tempfail"
-			if err := s.writePacket(respTempfail, nil); err != nil {
-				return err
-			}
-		default:
-			if err := s.writePacket(respContinue, nil); err != nil {
-				return err
-			}
+	blocked := scan && v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, s.server.cfg.BlockMinSeverity, s.server.cfg.BlockRules)
+	if blocked && mode == policy.ModeEnforce {
+		atomic.AddUint64(&s.server.metrics.rejected, 1)
+		action = "reject"
+		if err := s.writePacket(respReject, nil); err != nil {
+			return err
 		}
 	} else {
+		if scan && v.Status == verdict.StatusSuspicious && mode == policy.ModeQuarantine {
+			atomic.AddUint64(&s.server.metrics.quarantined, 1)
+			action = "quarantine"
+		}
 		if err := s.writePacket(respContinue, nil); err != nil {
 			return err
 		}

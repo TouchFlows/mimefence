@@ -1,5 +1,5 @@
-// Package policy defines the external-inbound boundary and shadow-mode
-// verdict policy for the Milter adapter.
+// Package policy defines the external-inbound boundary and verdict policy
+// for the Milter adapter.
 package policy
 
 import (
@@ -11,7 +11,7 @@ import (
 
 const (
 	// ModeShadow scans external inbound mail and adds informational headers
-	// only. It never changes delivery. It is the only Phase 3 mode.
+	// only. It never changes delivery.
 	ModeShadow = "shadow"
 
 	// ModeEnforce rejects suspicious messages while letting clean/unavailable continue.

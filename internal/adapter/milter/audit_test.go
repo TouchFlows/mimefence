@@ -132,7 +132,7 @@ func TestAuditLogEnforceReject(t *testing.T) {
 	}
 }
 
-func TestAuditLogQuarantineTempfail(t *testing.T) {
+func TestAuditLogQuarantineTagsMessage(t *testing.T) {
 	var mu sync.Mutex
 	var events []telemetry.AuditEvent
 	sock := startTestServer(t, Config{
@@ -148,12 +148,16 @@ func TestAuditLogQuarantineTempfail(t *testing.T) {
 	})
 	c := newTestClient(t, sock)
 	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
-	if responses[len(responses)-1].cmd != respTempfail {
-		t.Fatalf("last response = %v, want tempfail", responses[len(responses)-1].cmd)
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("last response = %v, want continue", responses[len(responses)-1].cmd)
+	}
+	adds := addedMap(responses)
+	if adds[policy.HeaderModeName] != policy.ModeQuarantine || adds[policy.HeaderStatusName] != string(verdict.StatusSuspicious) {
+		t.Fatalf("added headers = %+v, want quarantine suspicious", adds)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(events) != 1 || events[0].Action != "tempfail" {
+	if len(events) != 1 || events[0].Action != "quarantine" {
 		t.Fatalf("events = %+v", events)
 	}
 }

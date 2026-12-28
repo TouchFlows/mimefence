@@ -14,7 +14,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/telemetry"
 )
 
-const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--audit-log path] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
+const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--audit-log path] [--block-min-severity medium|high] [--block-rules ids] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
 
 func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("milter", flag.ContinueOnError)
@@ -26,6 +26,8 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	maxMessageFlag := fs.Int("max-message-bytes", 0, "maximum buffered message bytes (0 uses the default from config)")
 	maxConnectionsFlag := fs.Int("max-connections", 0, "maximum concurrent Milter connections (0 uses the default from config)")
 	auditLogFlag := fs.String("audit-log", "", "path to audit log file (JSON lines; empty disables)")
+	blockMinSeverityFlag := fs.String("block-min-severity", "", "minimum finding severity that blocks mail: medium or high (default from config)")
+	blockRulesFlag := fs.String("block-rules", "", "comma-separated rule IDs that block mail (empty allows all rules)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -104,6 +106,21 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	if set["audit-log"] {
 		auditPath = *auditLogFlag
 	}
+	if set["block-min-severity"] {
+		if *blockMinSeverityFlag != "medium" && *blockMinSeverityFlag != "high" {
+			fmt.Fprintf(stderr, "mimefence: --block-min-severity must be medium or high, got %q\n", *blockMinSeverityFlag)
+			return 2
+		}
+		cfg.Milter.BlockMinSeverity = *blockMinSeverityFlag
+	}
+	if set["block-rules"] {
+		cfg.Milter.BlockRules = nil
+		for _, id := range strings.Split(*blockRulesFlag, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				cfg.Milter.BlockRules = append(cfg.Milter.BlockRules, id)
+			}
+		}
+	}
 	if cfg.Milter.MaxMessageBytes <= 0 {
 		fmt.Fprintf(stderr, "mimefence: config: milter max_message_bytes must be > 0, got %d\n", cfg.Milter.MaxMessageBytes)
 		return 2
@@ -140,12 +157,14 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 			}
 			return out
 		}(),
-		ScanTimeout:     scanTimeout,
-		MaxMessageBytes: cfg.Milter.MaxMessageBytes,
-		MaxConnections:  cfg.Milter.MaxConnections,
-		Scan:            milter.Scanner(opts),
-		Logf:            logger.Printf,
-		AuditLog:        auditLog,
+		ScanTimeout:      scanTimeout,
+		MaxMessageBytes:  cfg.Milter.MaxMessageBytes,
+		MaxConnections:   cfg.Milter.MaxConnections,
+		BlockMinSeverity: cfg.Milter.BlockMinSeverity,
+		BlockRules:       cfg.Milter.BlockRules,
+		Scan:             milter.Scanner(opts),
+		Logf:             logger.Printf,
+		AuditLog:         auditLog,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
