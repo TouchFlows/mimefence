@@ -54,3 +54,51 @@ func TestOpenAuditLog(t *testing.T) {
 		t.Fatalf("log content = %q", string(data))
 	}
 }
+
+func TestFileLoggerReopens(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	l, err := OpenAuditFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Log(AuditEvent{QueueID: "Q1", Action: "continue"})
+	rotated := filepath.Join(dir, "audit.jsonl.1")
+	if err := os.Rename(path, rotated); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reopen(); err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	l.Log(AuditEvent{QueueID: "Q2", Action: "continue"})
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	oldData, err := os.ReadFile(rotated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newData, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(oldData), `"queue_id":"Q1"`) || strings.Contains(string(oldData), `"queue_id":"Q2"`) {
+		t.Fatalf("rotated log = %q", string(oldData))
+	}
+	if !strings.Contains(string(newData), `"queue_id":"Q2"`) || strings.Contains(string(newData), `"queue_id":"Q1"`) {
+		t.Fatalf("new log = %q", string(newData))
+	}
+}
+
+func TestRedactRecipients(t *testing.T) {
+	got := RedactRecipients([]string{"user@example.org", "no-at", ""})
+	want := []string{"u***@example.org", "***", "***"}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got = %v, want %v", got, want)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -62,4 +63,92 @@ func OpenAuditLog(path string) (*AuditLogger, *os.File, error) {
 		return nil, nil, err
 	}
 	return NewAuditLogger(f), f, nil
+}
+
+// FileLogger writes audit JSON lines to a file and can reopen it, for example
+// after log rotation. It is safe for concurrent use.
+type FileLogger struct {
+	mu   sync.Mutex
+	path string
+	f    *os.File
+	enc  *json.Encoder
+}
+
+// OpenAuditFile opens path for append and returns a reopenable file logger.
+func OpenAuditFile(path string) (*FileLogger, error) {
+	l := &FileLogger{path: path}
+	if err := l.open(); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *FileLogger) open() error {
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	if err != nil {
+		return err
+	}
+	l.f = f
+	l.enc = json.NewEncoder(f)
+	return nil
+}
+
+// Log writes one event as a single JSON line.
+func (l *FileLogger) Log(e AuditEvent) {
+	if l == nil {
+		return
+	}
+	if e.Time == "" {
+		e.Time = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.enc == nil {
+		return
+	}
+	_ = l.enc.Encode(e)
+}
+
+// Reopen closes the current file and opens the path again. If the new file
+// cannot be opened, the logger stays closed and returns the error.
+func (l *FileLogger) Reopen() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f != nil {
+		_ = l.f.Close()
+		l.f = nil
+		l.enc = nil
+	}
+	return l.open()
+}
+
+// Close closes the current file.
+func (l *FileLogger) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return nil
+	}
+	err := l.f.Close()
+	l.f = nil
+	l.enc = nil
+	return err
+}
+
+// RedactRecipients hides the local part of each address. user@example.org
+// becomes u***@example.org; a value with no @ becomes ***.
+func RedactRecipients(recipients []string) []string {
+	if len(recipients) == 0 {
+		return recipients
+	}
+	out := make([]string, len(recipients))
+	for i, rcpt := range recipients {
+		at := strings.LastIndexByte(rcpt, '@')
+		if at <= 0 {
+			out[i] = "***"
+			continue
+		}
+		out[i] = rcpt[:1] + "***" + rcpt[at:]
+	}
+	return out
 }
