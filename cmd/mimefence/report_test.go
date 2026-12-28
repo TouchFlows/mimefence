@@ -299,11 +299,11 @@ func equalThreshold(a, b reportThreshold) bool {
 func TestSummarizeAuditLogTimeFilter(t *testing.T) {
 	input := strings.Join([]string{
 		`{"time":"2026-12-27T23:59:59Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
-		`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
-		`{"time":"2026-12-28T12:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high"}`,
-		`{"time":"2026-12-28T23:59:59Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"medium"}`,
-		`{"time":"2026-12-29T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
-		`{"scanned":true,"status":"suspicious","rules":"PI-009","max_severity":"high"}`,
+		`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"time":"2026-12-28T12:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high","decision":"continue"}`,
+		`{"time":"2026-12-28T23:59:59Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"medium","decision":"continue"}`,
+		`{"time":"2026-12-29T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-009","max_severity":"high","decision":"reject"}`,
 	}, "\n")
 	since, err := parseReportTime("2026-12-28", false)
 	if err != nil {
@@ -331,7 +331,7 @@ func TestSummarizeAuditLogTimeFilter(t *testing.T) {
 	if report.Simulation == nil || report.Simulation.WouldBlock != 2 {
 		t.Fatalf("simulation = %+v", report.Simulation)
 	}
-	wantDaily := []reportDailyBlock{{Date: "2026-12-28", Suspicious: 3, WouldBlock: 2}}
+	wantDaily := []reportDailyBlock{{Date: "2026-12-28", Suspicious: 3, WouldBlock: 2, Rejected: 1}}
 	if len(report.Simulation.DailyBlockTrend) != len(wantDaily) || report.Simulation.DailyBlockTrend[0] != wantDaily[0] {
 		t.Fatalf("daily block trend = %+v, want %+v", report.Simulation.DailyBlockTrend, wantDaily)
 	}
@@ -360,12 +360,12 @@ func TestSummarizeAuditLogTimeFilter(t *testing.T) {
 
 func TestSummarizeAuditLogDailyBlockTrend(t *testing.T) {
 	input := strings.Join([]string{
-		`{"time":"2026-12-29T10:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
-		`{"time":"2026-12-28T10:00:00Z","scanned":true,"status":"suspicious","rules":"CLF-001","max_severity":"medium"}`,
-		`{"time":"2026-12-29T11:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"medium"}`,
+		`{"time":"2026-12-29T10:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"time":"2026-12-28T10:00:00Z","scanned":true,"status":"suspicious","rules":"CLF-001","max_severity":"medium","decision":"reject"}`,
+		`{"time":"2026-12-29T11:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"medium","decision":"continue"}`,
 		`{"time":"2026-12-28T11:00:00Z","scanned":true,"status":"clean"}`,
-		`{"time":"2026-12-30T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
-		`{"scanned":true,"status":"suspicious","rules":"PI-009","max_severity":"high"}`,
+		`{"time":"2026-12-30T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-009","max_severity":"high","decision":"reject"}`,
 	}, "\n")
 	report, err := summarizeAuditLogWithOptions(strings.NewReader(input), reportOptions{
 		simulate:    true,
@@ -378,9 +378,9 @@ func TestSummarizeAuditLogDailyBlockTrend(t *testing.T) {
 		t.Fatalf("counts = %+v", report)
 	}
 	want := []reportDailyBlock{
-		{Date: "2026-12-28", Suspicious: 1, WouldBlock: 0},
-		{Date: "2026-12-29", Suspicious: 2, WouldBlock: 1},
-		{Date: "2026-12-30", Suspicious: 1, WouldBlock: 1},
+		{Date: "2026-12-28", Suspicious: 1, WouldBlock: 0, Rejected: 1},
+		{Date: "2026-12-29", Suspicious: 2, WouldBlock: 1, Rejected: 1},
+		{Date: "2026-12-30", Suspicious: 1, WouldBlock: 1, Rejected: 1},
 	}
 	if len(report.Simulation.DailyBlockTrend) != len(want) {
 		t.Fatalf("daily block trend = %+v, want %+v", report.Simulation.DailyBlockTrend, want)
@@ -718,10 +718,10 @@ func TestReportCommandTimeFilter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	data := strings.Join([]string{
 		`{"time":"2026-12-27T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
-		`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
-		`{"time":"2026-12-28T12:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"medium"}`,
-		`{"time":"2026-12-29T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high"}`,
-		`{"scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high"}`,
+		`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"time":"2026-12-28T12:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"medium","decision":"continue"}`,
+		`{"time":"2026-12-29T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high","decision":"reject"}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-002","max_severity":"high","decision":"reject"}`,
 	}, "\n") + "\n"
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
@@ -740,11 +740,11 @@ func TestReportCommandTimeFilter(t *testing.T) {
 	if report.Events != 2 || report.Suspicious != 2 || report.Simulation == nil || report.Simulation.WouldBlock != 1 {
 		t.Fatalf("report = %+v simulation = %+v", report, report.Simulation)
 	}
-	wantDaily := []reportDailyBlock{{Date: "2026-12-28", Suspicious: 2, WouldBlock: 1}}
+	wantDaily := []reportDailyBlock{{Date: "2026-12-28", Suspicious: 2, WouldBlock: 1, Rejected: 1}}
 	if len(report.Simulation.DailyBlockTrend) != len(wantDaily) || report.Simulation.DailyBlockTrend[0] != wantDaily[0] {
 		t.Fatalf("daily block trend = %+v, want %+v", report.Simulation.DailyBlockTrend, wantDaily)
 	}
-	if !strings.Contains(stdout.String(), `"daily_block_trend"`) || !strings.Contains(stdout.String(), `"date": "2026-12-28"`) {
+	if !strings.Contains(stdout.String(), `"daily_block_trend"`) || !strings.Contains(stdout.String(), `"date": "2026-12-28"`) || !strings.Contains(stdout.String(), `"rejected": 1`) {
 		t.Fatalf("stdout missing daily block trend: %s", stdout.String())
 	}
 }

@@ -342,9 +342,11 @@ threshold. Unknown or duplicate IDs in `--block-rules` or
 the same way as the Milter settings.
 
 `daily_block_trend` lists one entry per UTC day with dated suspicious events,
-oldest first. Each entry has `date`, `suspicious` and `would_block` for the
-selected threshold and `--block-rules` filter. Events without a valid `time`
-are left out of the daily trend.
+oldest first. Each entry has `date`, `suspicious`, `would_block` and
+`rejected`. `would_block` uses the selected threshold and `--block-rules`
+filter. `rejected` counts events whose audit `decision` is `reject`, so
+enforce-mode blocks show next to simulated blocks. Events without a valid
+`time` are left out of the daily trend.
 
 The simulation applies the block threshold and block rule list to each
 recorded finding, the same way the Milter does. A finding with an empty rule ID

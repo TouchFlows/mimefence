@@ -59,11 +59,14 @@ type reportCandidateRules struct {
 	Thresholds []reportCandidateThreshold `json:"thresholds"`
 }
 
-// reportDailyBlock is the simulated block trend for one UTC day.
+// reportDailyBlock is the block trend for one UTC day. Rejected counts audit
+// decisions of reject; WouldBlock counts simulated blocks under the selected
+// settings.
 type reportDailyBlock struct {
 	Date       string `json:"date"`
 	Suspicious int    `json:"suspicious"`
 	WouldBlock int    `json:"would_block"`
+	Rejected   int    `json:"rejected"`
 }
 
 // reportSimulation shows how many audited suspicious messages would be
@@ -354,6 +357,9 @@ func (a *auditAccumulator) add(r io.Reader) error {
 					a.daily[key] = day
 				}
 				day.Suspicious++
+				if e.Decision == policy.DecisionReject {
+					day.Rejected++
+				}
 			}
 			for _, id := range ids {
 				a.rules[id]++
