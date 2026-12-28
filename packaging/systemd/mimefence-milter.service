@@ -21,7 +21,7 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-ReadWritePaths=/var/spool/postfix/mimefence
+ReadWritePaths=/var/spool/postfix/mimefence /var/log/mimefence
 
 [Install]
 WantedBy=multi-user.target

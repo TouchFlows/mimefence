@@ -15,18 +15,19 @@ import (
 // AuditEvent is one structured record of a Milter scan decision. It contains
 // no message content.
 type AuditEvent struct {
-	Time         string   `json:"time"`
-	QueueID      string   `json:"queue_id,omitempty"`
-	External     bool     `json:"external"`
-	Mode         string   `json:"mode,omitempty"`
-	Recipients   []string `json:"recipients,omitempty"`
-	Scanned      bool     `json:"scanned"`
-	Status       string   `json:"status,omitempty"`
-	Findings     int      `json:"findings,omitempty"`
-	Rules        string   `json:"rules,omitempty"`
-	DurationMs   int64    `json:"duration_ms,omitempty"`
-	Decision     string   `json:"decision"`
-	HeadersAdded bool     `json:"headers_added,omitempty"`
+	Time         string             `json:"time"`
+	QueueID      string             `json:"queue_id,omitempty"`
+	External     bool               `json:"external"`
+	Mode         string             `json:"mode,omitempty"`
+	Recipients   []string           `json:"recipients,omitempty"`
+	Scanned      bool               `json:"scanned"`
+	Status       string             `json:"status,omitempty"`
+	Findings     int                `json:"findings,omitempty"`
+	Rules        string             `json:"rules,omitempty"`
+	Scores       map[string]float64 `json:"scores,omitempty"`
+	DurationMs   int64              `json:"duration_ms,omitempty"`
+	Decision     string             `json:"decision"`
+	HeadersAdded bool               `json:"headers_added,omitempty"`
 }
 
 // AuditLogger writes AuditEvent records as JSON lines to an io.Writer.

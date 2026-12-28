@@ -73,6 +73,38 @@ func TestAuditLogCleanExternal(t *testing.T) {
 	}
 }
 
+func TestAuditLogRecordsRuleNamesAndScores(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeShadow,
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			v := verdict.New([]verdict.Finding{{RuleID: "CLF-001", Category: verdict.CategoryClassifier, Severity: verdict.SeverityMedium, Title: "t"}})
+			v.Classifier = &verdict.ClassifierSummary{Status: "ok", Backend: "onnx", Scores: map[string]float64{"attack": 3.25, "harmful": 0.5}}
+			return v
+		},
+	})
+	c := newTestClient(t, sock)
+	_ = c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("audit events = %d, want 1", len(events))
+	}
+	e := events[0]
+	if e.Rules != "CLF-001" {
+		t.Fatalf("rules = %q, want CLF-001", e.Rules)
+	}
+	if e.Scores["attack"] != 3.25 || e.Scores["harmful"] != 0.5 {
+		t.Fatalf("scores = %v", e.Scores)
+	}
+}
+
 func TestAuditLogNonExternalNotScanned(t *testing.T) {
 	var mu sync.Mutex
 	var events []telemetry.AuditEvent
