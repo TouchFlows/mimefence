@@ -24,6 +24,11 @@ const (
 	// ModeSkip means do not scan the message for this recipient.
 	ModeSkip = "skip"
 
+	// UnavailableContinue lets mail through when a scan is unavailable
+	// (fail-open). UnavailableTempfail asks the MTA to defer the message.
+	UnavailableContinue = "continue"
+	UnavailableTempfail = "tempfail"
+
 	// DefaultMilterMaxMessageBytes is the default buffered-message limit.
 	DefaultMilterMaxMessageBytes = 64 << 20
 	// DefaultMilterMaxConnections is the default active-connection limit.
@@ -47,6 +52,7 @@ const (
 	DecisionContinue   = "continue"
 	DecisionReject     = "reject"
 	DecisionQuarantine = "quarantine"
+	DecisionTempfail   = "tempfail"
 
 	// SchemaVersion is the version of the X-MIMEFence-* header contract.
 	SchemaVersion = "1"
@@ -76,6 +82,12 @@ func ExternalInbound(b Boundary) bool {
 // ValidMode reports whether mode is supported as a global server mode.
 func ValidMode(mode string) bool {
 	return mode == ModeShadow || mode == ModeEnforce || mode == ModeQuarantine
+}
+
+// ValidUnavailableAction reports whether action is supported for an
+// unavailable scan. An empty action means the default, continue.
+func ValidUnavailableAction(action string) bool {
+	return action == "" || action == UnavailableContinue || action == UnavailableTempfail
 }
 
 // ValidRecipientMode reports whether mode is supported as a per-recipient mode.
@@ -220,6 +232,26 @@ func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []st
 		return true
 	}
 	return false
+}
+
+// MaxSeverity returns the highest finding severity: "high" when any finding
+// is high, "medium" when any finding is medium (or has no severity), and ""
+// when there are no findings or no known severity.
+func MaxSeverity(findings []verdict.Finding) string {
+	max := 0
+	for _, f := range findings {
+		if rank := severityRank(string(f.Severity)); rank > max {
+			max = rank
+		}
+	}
+	switch max {
+	case 2:
+		return string(verdict.SeverityHigh)
+	case 1:
+		return string(verdict.SeverityMedium)
+	default:
+		return ""
+	}
 }
 
 // IsMIMEFenceHeader reports whether name is in the reserved X-MIMEFence-*

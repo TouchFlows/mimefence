@@ -3,6 +3,7 @@ package milter
 import (
 	"bytes"
 	"context"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -187,16 +188,57 @@ func TestConnectionLimitFailOpen(t *testing.T) {
 }
 
 func TestLimitDefaultsAndValidation(t *testing.T) {
-	for _, cfg := range []Config{{MaxMessageBytes: -1}, {MaxConnections: -1}} {
+	for _, cfg := range []Config{{MaxMessageBytes: -1}, {MaxConnections: -1}, {ConnectionTimeout: -time.Second}, {UnavailableAction: "defer"}} {
 		if _, err := New(cfg); err == nil {
-			t.Fatalf("New(%+v) accepted negative limit", cfg)
+			t.Fatalf("New(%+v) accepted invalid option", cfg)
 		}
 	}
 	srv, err := New(Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if srv.cfg.MaxMessageBytes != policy.DefaultMilterMaxMessageBytes || srv.cfg.MaxConnections != policy.DefaultMilterMaxConnections {
-		t.Fatalf("limit defaults = %+v", srv.cfg)
+	if srv.cfg.MaxMessageBytes != policy.DefaultMilterMaxMessageBytes || srv.cfg.MaxConnections != policy.DefaultMilterMaxConnections ||
+		srv.cfg.ConnectionTimeout != defaultConnectionTimeout || srv.cfg.UnavailableAction != policy.UnavailableContinue {
+		t.Fatalf("option defaults = %+v", srv.cfg)
 	}
+}
+
+func TestConnectionTimeoutClosesIdleClient(t *testing.T) {
+	sock := startTestServer(t, Config{
+		ConnectionTimeout: 100 * time.Millisecond,
+		MaxConnections:    1,
+		Scan:              func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+	})
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Read(make([]byte, 1)); err == nil {
+		t.Fatal("idle connection stayed open past connection_timeout")
+	}
+
+	// The timed-out connection must release its slot for a new client.
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("last response = %+v, want continue", responses[len(responses)-1])
+	}
+}
+
+func TestConnectionTimeoutResetsOnTraffic(t *testing.T) {
+	sock := startTestServer(t, Config{
+		ConnectionTimeout: 300 * time.Millisecond,
+		Scan:              func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+	})
+	c := newTestClient(t, sock)
+	time.Sleep(200 * time.Millisecond)
+	c.expectContinue(cmdHelo, append([]byte("helo.test"), 0))
+	// Total idle time now exceeds connection_timeout, so the second packet
+	// only succeeds if the deadline was refreshed by the first one.
+	time.Sleep(200 * time.Millisecond)
+	c.expectContinue(cmdHelo, append([]byte("helo.test"), 0))
 }

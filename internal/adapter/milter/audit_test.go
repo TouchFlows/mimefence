@@ -54,6 +54,9 @@ func TestAuditLogCleanExternal(t *testing.T) {
 	if e.Findings != 0 {
 		t.Fatalf("findings = %d", e.Findings)
 	}
+	if e.MaxSeverity != "" {
+		t.Fatalf("max severity = %q, want empty for clean", e.MaxSeverity)
+	}
 	if e.Decision != policy.DecisionContinue {
 		t.Fatalf("decision = %q", e.Decision)
 	}
@@ -70,6 +73,38 @@ func TestAuditLogCleanExternal(t *testing.T) {
 	}
 	if string(b) == "" {
 		t.Fatal("empty json")
+	}
+}
+
+func TestAuditLogRecordsRuleNamesAndScores(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeShadow,
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			v := verdict.New([]verdict.Finding{{RuleID: "CLF-001", Category: verdict.CategoryClassifier, Severity: verdict.SeverityMedium, Title: "t"}})
+			v.Classifier = &verdict.ClassifierSummary{Status: "ok", Backend: "onnx", Scores: map[string]float64{"attack": 3.25, "harmful": 0.5}}
+			return v
+		},
+	})
+	c := newTestClient(t, sock)
+	_ = c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("audit events = %d, want 1", len(events))
+	}
+	e := events[0]
+	if e.Rules != "CLF-001" {
+		t.Fatalf("rules = %q, want CLF-001", e.Rules)
+	}
+	if e.Scores["attack"] != 3.25 || e.Scores["harmful"] != 0.5 {
+		t.Fatalf("scores = %v", e.Scores)
 	}
 }
 
@@ -130,6 +165,9 @@ func TestAuditLogEnforceReject(t *testing.T) {
 	if events[0].Status != string(verdict.StatusSuspicious) {
 		t.Fatalf("status = %q", events[0].Status)
 	}
+	if events[0].MaxSeverity != string(verdict.SeverityHigh) {
+		t.Fatalf("max severity = %q, want high", events[0].MaxSeverity)
+	}
 }
 
 func TestAuditLogQuarantineTagsMessage(t *testing.T) {
@@ -159,6 +197,9 @@ func TestAuditLogQuarantineTagsMessage(t *testing.T) {
 	defer mu.Unlock()
 	if len(events) != 1 || events[0].Decision != policy.DecisionQuarantine {
 		t.Fatalf("events = %+v", events)
+	}
+	if events[0].MaxSeverity != string(verdict.SeverityHigh) {
+		t.Fatalf("max severity = %q, want high", events[0].MaxSeverity)
 	}
 }
 
@@ -196,6 +237,53 @@ func TestAuditLogEnforceBelowThresholdContinues(t *testing.T) {
 	}
 	if events[0].Decision != policy.DecisionContinue {
 		t.Fatalf("decision = %q, want continue", events[0].Decision)
+	}
+}
+
+func TestAuditLogMixedSeverityBlockRules(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode:             policy.ModeEnforce,
+		BlockMinSeverity: string(verdict.SeverityHigh),
+		BlockRules:       []string{"CLF-001"},
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{
+				{RuleID: "PI-001", Severity: verdict.SeverityHigh},
+				{RuleID: "CLF-001", Severity: verdict.SeverityMedium},
+			})
+		},
+	})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("last response = %v, want continue", responses[len(responses)-1].cmd)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("audit events = %d, want 1", len(events))
+	}
+	e := events[0]
+	if e.Decision != policy.DecisionContinue {
+		t.Fatalf("decision = %q, want continue", e.Decision)
+	}
+	want := []telemetry.AuditFinding{
+		{RuleID: "PI-001", Severity: string(verdict.SeverityHigh)},
+		{RuleID: "CLF-001", Severity: string(verdict.SeverityMedium)},
+	}
+	if len(e.FindingDetails) != len(want) {
+		t.Fatalf("finding details = %+v, want %+v", e.FindingDetails, want)
+	}
+	for i := range want {
+		if e.FindingDetails[i] != want[i] {
+			t.Fatalf("finding details = %+v, want %+v", e.FindingDetails, want)
+		}
 	}
 }
 

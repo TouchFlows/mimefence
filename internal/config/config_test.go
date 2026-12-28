@@ -116,14 +116,14 @@ func TestParseRejectsInvalidConfig(t *testing.T) {
 
 func TestMilterConfigDefaultsAndParse(t *testing.T) {
 	cfg := Default()
-	if cfg.Milter.Socket != "/var/spool/postfix/mimefence/mimefence.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "30s" || cfg.Milter.MaxMessageBytes != 64<<20 || cfg.Milter.MaxConnections != 64 || cfg.Milter.AuditLog != "" {
+	if cfg.Milter.Socket != "/var/spool/postfix/mimefence/mimefence.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "30s" || cfg.Milter.ReadTimeout != "5s" || cfg.Milter.WriteTimeout != "5s" || cfg.Milter.IdleTimeout != "5m" || cfg.Milter.MaxMessageBytes != 64<<20 || cfg.Milter.MaxConnections != 64 || cfg.Milter.ConnectionTimeout != "2m" || cfg.Milter.UnavailableAction != "continue" || cfg.Milter.AuditLog != "" {
 		t.Fatalf("milter defaults = %+v", cfg.Milter)
 	}
-	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s","max_message_bytes":1024,"max_connections":5,"audit_log":"/var/log/mimefence/audit.jsonl","metrics_addr":"127.0.0.1:9090"}}`))
+	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s","read_timeout":"2s","write_timeout":"3s","idle_timeout":"90s","max_message_bytes":1024,"max_connections":5,"connection_timeout":"45s","unavailable_action":"tempfail","audit_log":"/var/log/mimefence/audit.jsonl","metrics_addr":"127.0.0.1:9090"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" || cfg.Milter.MaxMessageBytes != 1024 || cfg.Milter.MaxConnections != 5 || cfg.Milter.AuditLog != "/var/log/mimefence/audit.jsonl" || cfg.Milter.MetricsAddr != "127.0.0.1:9090" {
+	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" || cfg.Milter.ReadTimeout != "2s" || cfg.Milter.WriteTimeout != "3s" || cfg.Milter.IdleTimeout != "90s" || cfg.Milter.MaxMessageBytes != 1024 || cfg.Milter.MaxConnections != 5 || cfg.Milter.ConnectionTimeout != "45s" || cfg.Milter.UnavailableAction != "tempfail" || cfg.Milter.AuditLog != "/var/log/mimefence/audit.jsonl" || cfg.Milter.MetricsAddr != "127.0.0.1:9090" {
 		t.Fatalf("milter config = %+v", cfg.Milter)
 	}
 }
@@ -135,8 +135,21 @@ func TestParseRejectsInvalidMilterConfig(t *testing.T) {
 		`{"milter":{"scan_timeout":"soon"}}`,
 		`{"milter":{"scan_timeout":"0s"}}`,
 		`{"milter":{"scan_timeout":"-1s"}}`,
+		`{"milter":{"read_timeout":"soon"}}`,
+		`{"milter":{"read_timeout":"0s"}}`,
+		`{"milter":{"read_timeout":"-1s"}}`,
+		`{"milter":{"write_timeout":"soon"}}`,
+		`{"milter":{"write_timeout":"0s"}}`,
+		`{"milter":{"write_timeout":"-1s"}}`,
+		`{"milter":{"idle_timeout":"soon"}}`,
+		`{"milter":{"idle_timeout":"0s"}}`,
+		`{"milter":{"idle_timeout":"-1s"}}`,
 		`{"milter":{"max_message_bytes":-1}}`,
 		`{"milter":{"max_connections":-1}}`,
+		`{"milter":{"connection_timeout":"soon"}}`,
+		`{"milter":{"connection_timeout":"0s"}}`,
+		`{"milter":{"connection_timeout":"-1s"}}`,
+		`{"milter":{"unavailable_action":"defer"}}`,
 		`{"milter":{"unknown":1}}`,
 		`{"milter":{"recipient_policies":[{"match":"","mode":"shadow"}]}}`,
 		`{"milter":{"recipient_policies":[{"match":"*@example.com","mode":"bogus"}]}}`,

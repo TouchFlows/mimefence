@@ -1,10 +1,12 @@
 // Package milter implements a Postfix before-queue Milter adapter for
 // MIMEFence. It depends on the inspection core and never the reverse.
 //
-// The adapter is external-inbound only and shadow mode only: it adds
-// informational X-MIMEFence-* headers to scanned messages and always lets
-// delivery continue. A scanner error, timeout or protocol failure never
-// rejects or defers a message.
+// The adapter handles external inbound mail only. In shadow mode it adds
+// informational X-MIMEFence-* headers. In enforce mode it rejects suspicious
+// mail that meets the block threshold. In quarantine mode it keeps delivery
+// and tags suspicious mail for a Sieve rule. A scanner error, timeout or
+// protocol failure never rejects a message; by default it lets mail continue,
+// and unavailable_action=tempfail can defer external mail instead.
 package milter
 
 import (
@@ -61,10 +63,14 @@ const (
 	actionAddHeaders    = 0x00000001
 	actionChangeHeaders = 0x00000010
 
-	defaultScanTimeout = 30 * time.Second
-	maxPacketSize      = 1 << 20
-	maxReservedHeaders = 64
-	maxReservedNames   = 16
+	defaultScanTimeout       = 30 * time.Second
+	defaultReadTimeout       = 5 * time.Second
+	defaultWriteTimeout      = 5 * time.Second
+	defaultIdleTimeout       = 5 * time.Minute
+	defaultConnectionTimeout = 2 * time.Minute
+	maxPacketSize            = 1 << 20
+	maxReservedHeaders       = 64
+	maxReservedNames         = 16
 	// bodySpillThreshold is the buffered body size after which the body is
 	// moved to a temp file instead of staying in memory.
 	bodySpillThreshold = 1 << 20
@@ -88,10 +94,24 @@ type Config struct {
 	RecipientPolicies []policy.RecipientRule
 	// ScanTimeout bounds one whole scan. Zero uses 30s.
 	ScanTimeout time.Duration
+	// ReadTimeout bounds the time to finish one Milter packet after its first
+	// byte arrives. Zero uses 5s.
+	ReadTimeout time.Duration
+	// IdleTimeout bounds the wait for the first byte of the next packet on a
+	// connection. Zero uses 5m.
+	IdleTimeout time.Duration
+	// WriteTimeout bounds the time to send one Milter response. Zero uses 5s.
+	WriteTimeout time.Duration
 	// MaxMessageBytes bounds buffered message bytes. Zero uses 64 MiB.
 	MaxMessageBytes int
 	// MaxConnections bounds concurrent Milter connections. Zero uses 64.
 	MaxConnections int
+	// ConnectionTimeout bounds inactivity while reading or writing one Milter
+	// packet. Zero uses 2 minutes.
+	ConnectionTimeout time.Duration
+	// UnavailableAction is "continue" (default, fail-open) or "tempfail" when
+	// a scanned external message has an unavailable verdict.
+	UnavailableAction string
 	// Scan is the inspection function. A nil Scan returns unavailable.
 	Scan ScanFunc
 	// Ready is called once the socket is listening. It is used to notify
@@ -124,8 +144,13 @@ type runtimeConfig struct {
 	mode              string
 	recipientPolicies []policy.RecipientRule
 	scanTimeout       time.Duration
+	readTimeout       time.Duration
+	writeTimeout      time.Duration
+	idleTimeout       time.Duration
 	maxMessageBytes   int
 	maxConnections    int
+	connectionTimeout time.Duration
+	unavailableAction string
 	blockMinSeverity  string
 	blockRules        []string
 }
@@ -135,8 +160,13 @@ func runtimeFrom(cfg Config) *runtimeConfig {
 		mode:              cfg.Mode,
 		recipientPolicies: append([]policy.RecipientRule(nil), cfg.RecipientPolicies...),
 		scanTimeout:       cfg.ScanTimeout,
+		readTimeout:       cfg.ReadTimeout,
+		writeTimeout:      cfg.WriteTimeout,
+		idleTimeout:       cfg.IdleTimeout,
 		maxMessageBytes:   cfg.MaxMessageBytes,
 		maxConnections:    cfg.MaxConnections,
+		connectionTimeout: cfg.ConnectionTimeout,
+		unavailableAction: cfg.UnavailableAction,
 		blockMinSeverity:  cfg.BlockMinSeverity,
 		blockRules:        append([]string(nil), cfg.BlockRules...),
 	}
@@ -170,6 +200,7 @@ type metrics struct {
 	unavailable     uint64
 	rejected        uint64
 	quarantined     uint64
+	tempfailed      uint64
 	durationCount   uint64
 	durationSumMs   uint64
 	durationBuckets [scanDurationBucketCount]uint64
@@ -189,6 +220,7 @@ type Metrics struct {
 	Unavailable     uint64
 	Rejected        uint64
 	Quarantined     uint64
+	Tempfailed      uint64
 	DurationCount   uint64
 	DurationSumMs   uint64
 	DurationBuckets []DurationBucket
@@ -244,6 +276,24 @@ func normalizeConfig(cfg *Config) error {
 	if cfg.ScanTimeout == 0 {
 		cfg.ScanTimeout = defaultScanTimeout
 	}
+	if cfg.ReadTimeout < 0 {
+		return fmt.Errorf("read timeout must be > 0, got %s", cfg.ReadTimeout)
+	}
+	if cfg.ReadTimeout == 0 {
+		cfg.ReadTimeout = defaultReadTimeout
+	}
+	if cfg.IdleTimeout < 0 {
+		return fmt.Errorf("idle timeout must be > 0, got %s", cfg.IdleTimeout)
+	}
+	if cfg.IdleTimeout == 0 {
+		cfg.IdleTimeout = defaultIdleTimeout
+	}
+	if cfg.WriteTimeout < 0 {
+		return fmt.Errorf("write timeout must be > 0, got %s", cfg.WriteTimeout)
+	}
+	if cfg.WriteTimeout == 0 {
+		cfg.WriteTimeout = defaultWriteTimeout
+	}
 	if cfg.MaxMessageBytes < 0 {
 		return fmt.Errorf("max message bytes must be > 0, got %d", cfg.MaxMessageBytes)
 	}
@@ -255,6 +305,18 @@ func normalizeConfig(cfg *Config) error {
 	}
 	if cfg.MaxConnections == 0 {
 		cfg.MaxConnections = policy.DefaultMilterMaxConnections
+	}
+	if cfg.ConnectionTimeout < 0 {
+		return fmt.Errorf("connection timeout must be > 0, got %s", cfg.ConnectionTimeout)
+	}
+	if cfg.ConnectionTimeout == 0 {
+		cfg.ConnectionTimeout = defaultConnectionTimeout
+	}
+	if cfg.UnavailableAction == "" {
+		cfg.UnavailableAction = policy.UnavailableContinue
+	}
+	if !policy.ValidUnavailableAction(cfg.UnavailableAction) {
+		return fmt.Errorf("unavailable action must be continue or tempfail, got %q", cfg.UnavailableAction)
 	}
 	if cfg.BlockMinSeverity == "" {
 		cfg.BlockMinSeverity = string(verdict.SeverityMedium)
@@ -290,6 +352,7 @@ func (s *Server) Metrics() Metrics {
 		Unavailable:     atomic.LoadUint64(&s.metrics.unavailable),
 		Rejected:        atomic.LoadUint64(&s.metrics.rejected),
 		Quarantined:     atomic.LoadUint64(&s.metrics.quarantined),
+		Tempfailed:      atomic.LoadUint64(&s.metrics.tempfailed),
 		DurationCount:   atomic.LoadUint64(&s.metrics.durationCount),
 		DurationSumMs:   atomic.LoadUint64(&s.metrics.durationSumMs),
 		DurationBuckets: buckets,
@@ -423,11 +486,20 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 }
 
+var (
+	errIdleTimeout  = errors.New("idle timeout")
+	errReadTimeout  = errors.New("read timeout")
+	errWriteTimeout = errors.New("write timeout")
+)
+
 func isNormalClose(err error) bool {
 	return errors.Is(err, io.EOF) ||
 		errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.EPIPE)
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, errIdleTimeout) ||
+		errors.Is(err, errReadTimeout) ||
+		errors.Is(err, errWriteTimeout)
 }
 
 type header struct {
@@ -539,8 +611,38 @@ func (s *session) run(ctx context.Context) error {
 }
 
 func (s *session) readPacket() (byte, []byte, error) {
+	rt := s.server.runtime()
+	idle := rt.idleTimeout
+	read := rt.readTimeout
+	if rt.connectionTimeout > 0 {
+		if idle <= 0 || rt.connectionTimeout < idle {
+			idle = rt.connectionTimeout
+		}
+		if read <= 0 || rt.connectionTimeout < read {
+			read = rt.connectionTimeout
+		}
+	}
 	var hdr [4]byte
-	if _, err := io.ReadFull(s.r, hdr[:]); err != nil {
+	if s.conn != nil {
+		if err := s.conn.SetReadDeadline(time.Now().Add(idle)); err != nil {
+			return 0, nil, err
+		}
+	}
+	if _, err := io.ReadFull(s.r, hdr[:1]); err != nil {
+		if isTimeout(err) {
+			return 0, nil, fmt.Errorf("%w after %s", errIdleTimeout, idle)
+		}
+		return 0, nil, err
+	}
+	if s.conn != nil {
+		if err := s.conn.SetReadDeadline(time.Now().Add(read)); err != nil {
+			return 0, nil, err
+		}
+	}
+	if _, err := io.ReadFull(s.r, hdr[1:]); err != nil {
+		if isTimeout(err) {
+			return 0, nil, fmt.Errorf("%w after %s", errReadTimeout, read)
+		}
 		return 0, nil, err
 	}
 	n := binary.BigEndian.Uint32(hdr[:])
@@ -549,22 +651,66 @@ func (s *session) readPacket() (byte, []byte, error) {
 	}
 	buf := make([]byte, n)
 	if _, err := io.ReadFull(s.r, buf); err != nil {
+		if isTimeout(err) {
+			return 0, nil, fmt.Errorf("%w after %s", errReadTimeout, read)
+		}
 		return 0, nil, err
 	}
 	return buf[0], buf[1:], nil
 }
 
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func writeTimeoutFor(rt *runtimeConfig) time.Duration {
+	timeout := rt.writeTimeout
+	if rt.connectionTimeout > 0 && (timeout <= 0 || rt.connectionTimeout < timeout) {
+		timeout = rt.connectionTimeout
+	}
+	return timeout
+}
+
 func (s *session) writePacket(cmd byte, data []byte) error {
+	rt := s.server.runtime()
+	timeout := writeTimeoutFor(rt)
+	if s.conn != nil {
+		if err := s.conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+			return err
+		}
+	}
 	var hdr [5]byte
 	binary.BigEndian.PutUint32(hdr[:4], uint32(len(data)+1))
 	hdr[4] = cmd
 	if _, err := s.w.Write(hdr[:]); err != nil {
-		return err
+		return wrapWriteTimeout(err, timeout)
 	}
 	if len(data) > 0 {
 		if _, err := s.w.Write(data); err != nil {
+			return wrapWriteTimeout(err, timeout)
+		}
+	}
+	return nil
+}
+
+func wrapWriteTimeout(err error, timeout time.Duration) error {
+	if isTimeout(err) {
+		return fmt.Errorf("%w after %s", errWriteTimeout, timeout)
+	}
+	return err
+}
+
+func (s *session) flush() error {
+	rt := s.server.runtime()
+	timeout := writeTimeoutFor(rt)
+	if s.conn != nil {
+		if err := s.conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 			return err
 		}
+	}
+	if err := s.w.Flush(); err != nil {
+		return wrapWriteTimeout(err, timeout)
 	}
 	return nil
 }
@@ -573,7 +719,7 @@ func (s *session) respondContinue() error {
 	if err := s.writePacket(respContinue, nil); err != nil {
 		return err
 	}
-	return s.w.Flush()
+	return s.flush()
 }
 
 func (s *session) handleOptneg(data []byte) error {
@@ -597,7 +743,7 @@ func (s *session) handleOptneg(data []byte) error {
 	if err := s.writePacket(respOptneg, payload[:]); err != nil {
 		return err
 	}
-	return s.w.Flush()
+	return s.flush()
 }
 
 func (s *session) handleMacro(data []byte) {
@@ -709,8 +855,13 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	canAdd := true
 	headersAdded := false
 	if s.actions&actionChangeHeaders != 0 {
-		if err := s.writeDeleteReservedHeaders(); err != nil {
+		dkimCovered := s.dkimCoveredReservedHeaders()
+		if err := s.writeDeleteReservedHeaders(dkimCovered); err != nil {
 			return err
+		}
+		if len(dkimCovered) > 0 {
+			canAdd = false
+			s.server.cfg.Logf("sender-supplied %s header is covered by DKIM signature; result headers not added", policy.HeaderPrefix)
 		}
 	} else if len(s.reserved) > 0 {
 		canAdd = false
@@ -722,12 +873,17 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	}
 	// Decide delivery before adding headers so the Decision header and the
 	// audit record agree with the actual Milter response.
+	tempfail := scan && v.Status == verdict.StatusUnavailable && rt.unavailableAction == policy.UnavailableTempfail
 	decision := policy.DecisionContinue
 	if scan {
-		blocked := v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, rt.blockMinSeverity, rt.blockRules)
-		decision = policy.DecisionFor(mode, v, blocked)
+		if tempfail {
+			decision = policy.DecisionTempfail
+		} else {
+			blocked := v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, rt.blockMinSeverity, rt.blockRules)
+			decision = policy.DecisionFor(mode, v, blocked)
+		}
 	}
-	if scan && canAdd && s.actions&actionAddHeaders != 0 {
+	if scan && !tempfail && canAdd && s.actions&actionAddHeaders != 0 {
 		for _, h := range policy.HeadersForMode(mode, v, decision) {
 			if err := s.writeAddHeader(h.Name, h.Value); err != nil {
 				return err
@@ -751,8 +907,14 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	// Apply the decision. Enforce mode rejects only suspicious mail that meets
 	// the block threshold. Quarantine mode keeps delivery and relies on the
 	// Decision, Mode and Status headers so a Sieve rule can move the message to
-	// a quarantine folder. Everything else continues.
+	// a quarantine folder. Everything else continues; an unavailable scan can
+	// optionally be deferred with DecisionTempfail.
 	switch decision {
+	case policy.DecisionTempfail:
+		atomic.AddUint64(&s.server.metrics.tempfailed, 1)
+		if err := s.writePacket(respTempfail, nil); err != nil {
+			return err
+		}
 	case policy.DecisionReject:
 		atomic.AddUint64(&s.server.metrics.rejected, 1)
 		if err := s.writePacket(respReject, nil); err != nil {
@@ -781,11 +943,19 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		event.Status = string(v.Status)
 		event.Findings = len(v.Findings)
 		event.Rules = policy.RuleList(v.Findings)
+		event.MaxSeverity = policy.MaxSeverity(v.Findings)
+		event.FindingDetails = auditFindingDetails(v.Findings)
+		if v.Classifier != nil && len(v.Classifier.Scores) > 0 {
+			event.Scores = make(map[string]float64, len(v.Classifier.Scores))
+			for name, score := range v.Classifier.Scores {
+				event.Scores[name] = score
+			}
+		}
 		event.DurationMs = elapsed.Milliseconds()
 	}
 	s.server.cfg.AuditLog(event)
 
-	if err := s.w.Flush(); err != nil {
+	if err := s.flush(); err != nil {
 		return err
 	}
 
@@ -794,8 +964,62 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	return nil
 }
 
-func (s *session) writeDeleteReservedHeaders() error {
-	for _, h := range s.reserved {
+// auditFindingDetails returns the unique rule ID and severity pairs for an
+// audit event. The report simulation uses them to apply the per-finding block
+// check that the Milter uses.
+func auditFindingDetails(findings []verdict.Finding) []telemetry.AuditFinding {
+	if len(findings) == 0 {
+		return nil
+	}
+	seen := make(map[telemetry.AuditFinding]bool, len(findings))
+	out := make([]telemetry.AuditFinding, 0, len(findings))
+	for _, f := range findings {
+		d := telemetry.AuditFinding{RuleID: f.RuleID, Severity: string(f.Severity)}
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return out
+}
+
+// dkimCoveredReservedHeaders returns the reserved header names that a
+// DKIM-Signature header lists in its h= tag. Deleting such a header would
+// invalidate the signature.
+func (s *session) dkimCoveredReservedHeaders() map[string]bool {
+	signed := make(map[string]bool)
+	for _, h := range s.headers {
+		if !strings.EqualFold(strings.TrimSpace(h.name), "DKIM-Signature") {
+			continue
+		}
+		for _, tag := range strings.Split(h.value, ";") {
+			name, value, ok := strings.Cut(tag, "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(name), "h") {
+				continue
+			}
+			for _, entry := range strings.Split(value, ":") {
+				entry = strings.ToLower(strings.Join(strings.Fields(entry), ""))
+				if entry != "" {
+					signed[entry] = true
+				}
+			}
+		}
+	}
+	covered := make(map[string]bool)
+	for key := range s.reserved {
+		if signed[strings.ToLower(strings.TrimSpace(key))] {
+			covered[key] = true
+		}
+	}
+	return covered
+}
+
+func (s *session) writeDeleteReservedHeaders(skip map[string]bool) error {
+	for key, h := range s.reserved {
+		if skip[strings.ToLower(strings.TrimSpace(key))] {
+			continue
+		}
 		// Delete from the last occurrence to the first so per-name indexes
 		// keep their meaning on every MTA.
 		for idx := h.count; idx >= 1; idx-- {

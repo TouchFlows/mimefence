@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/TouchFlows/mimefence/internal/adapter/milter"
 )
@@ -28,6 +29,19 @@ func newMetricsServer(srv *milter.Server, logf func(format string, args ...any))
 		logf = func(string, ...any) {}
 	}
 	return &metricsServer{srv: srv, logf: logf}
+}
+
+// newMetricsHTTPServer builds the metrics HTTP server with bounded read and
+// write timeouts so a slow client cannot hold a connection open.
+func newMetricsHTTPServer(addr string, srv *milter.Server) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           newMetricsHandler(srv),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 }
 
 // Apply serves metrics on addr. An empty addr disables the listener. When addr
@@ -52,7 +66,7 @@ func (m *metricsServer) Apply(addr string) error {
 	if err != nil {
 		return err
 	}
-	hs := &http.Server{Handler: newMetricsHandler(m.srv)}
+	hs := newMetricsHTTPServer("", m.srv)
 	old := m.http
 	m.http = hs
 	m.addr = addr
@@ -99,6 +113,7 @@ func writeMetrics(w io.Writer, m milter.Metrics) {
 	counter("mimefence_milter_unavailable_total", "Scanned messages with status unavailable.", m.Unavailable)
 	counter("mimefence_milter_rejected_total", "Suspicious messages rejected in enforce mode.", m.Rejected)
 	counter("mimefence_milter_quarantined_total", "Suspicious messages tagged for quarantine in quarantine mode.", m.Quarantined)
+	counter("mimefence_milter_tempfailed_total", "Messages deferred because the scan was unavailable.", m.Tempfailed)
 
 	fmt.Fprint(w, "# HELP mimefence_milter_scan_duration_ms Scan duration in milliseconds.\n# TYPE mimefence_milter_scan_duration_ms histogram\n")
 	var cumulative uint64

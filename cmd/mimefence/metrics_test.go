@@ -18,6 +18,7 @@ func TestWriteMetrics(t *testing.T) {
 		Unavailable:   1,
 		Rejected:      1,
 		Quarantined:   0,
+		Tempfailed:    2,
 		DurationCount: 3,
 		DurationSumMs: 1065,
 		DurationBuckets: []milter.DurationBucket{
@@ -34,6 +35,7 @@ func TestWriteMetrics(t *testing.T) {
 	for _, want := range []string{
 		"mimefence_milter_scans_total 4\n",
 		"mimefence_milter_unavailable_total 1\n",
+		"mimefence_milter_tempfailed_total 2\n",
 		"mimefence_milter_scan_duration_ms_bucket{le=\"10\"} 1\n",
 		"mimefence_milter_scan_duration_ms_bucket{le=\"50\"} 1\n",
 		"mimefence_milter_scan_duration_ms_bucket{le=\"100\"} 2\n",
@@ -113,4 +115,19 @@ func TestMetricsServerApplyMovesAndKeepsOldOnFailure(t *testing.T) {
 		_, err := fetchMetrics(addrB)
 		return err != nil
 	})
+}
+
+func TestMetricsHTTPServerTimeouts(t *testing.T) {
+	srv, err := milter.New(milter.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := newMetricsHTTPServer("127.0.0.1:0", srv)
+	if httpSrv.Addr != "127.0.0.1:0" || httpSrv.Handler == nil {
+		t.Fatalf("server = %+v", httpSrv)
+	}
+	if httpSrv.ReadHeaderTimeout <= 0 || httpSrv.ReadTimeout <= 0 || httpSrv.WriteTimeout <= 0 || httpSrv.IdleTimeout <= 0 {
+		t.Fatalf("timeouts must all be positive: header=%s read=%s write=%s idle=%s",
+			httpSrv.ReadHeaderTimeout, httpSrv.ReadTimeout, httpSrv.WriteTimeout, httpSrv.IdleTimeout)
+	}
 }

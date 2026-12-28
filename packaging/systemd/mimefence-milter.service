@@ -10,6 +10,7 @@ NotifyAccess=main
 User=mimefence
 Group=postfix
 ExecStart=/usr/local/bin/mimefence milter --config /etc/mimefence/mimefence.json
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2s
 UMask=0007
@@ -21,7 +22,8 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-ReadWritePaths=/var/spool/postfix/mimefence
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/spool/postfix/mimefence /var/log/mimefence
 
 [Install]
 WantedBy=multi-user.target
