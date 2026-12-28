@@ -10,14 +10,43 @@ asks that assistant to summarize, classify, or act on the mail.
 It is a separate content-security signal. It does not replace spam, phishing,
 malware, SPF, DKIM, DMARC, or reputation filtering.
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=github)](https://github.com/sponsors/marktamis)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?logo=buy-me-a-coffee&logoColor=000)](https://buymeacoffee.com/marktamis)
+
+## Features
+
+- Scans email bodies, HTML and attachments for prompt-injection content.
+- Reads text from zip, docx, xlsx, pptx and PDF attachments with bounded
+  unpacking and stream limits.
+- Explains each finding with a rule ID, category, severity, short evidence
+  excerpt and location.
+- Optional Fortress-XS ONNX classifier with chunked scans, per-chunk and total
+  timeouts, and configurable thresholds.
+- CLI scan command that prints a structured JSON verdict.
+- Postfix before-queue Milter with `shadow`, `enforce` and `quarantine` modes.
+- Per-recipient policy, block thresholds and block rule lists.
+- Fail-open delivery by default, with optional `tempfail` when a scan is
+  unavailable.
+- Removes sender-supplied `X-MIMEFence-*` headers, keeps DKIM-signed headers,
+  and never rewrites message bodies, `ARC-*` headers or signed headers.
+- JSON-lines audit log with recipient redaction and log rotation.
+- Shadow-to-enforce report with score ranges, rule counts and block simulation.
+- Prometheus metrics for scan counters, tempfails and scan duration.
+- SIGHUP reload of mode, policies, thresholds, timeouts, audit settings,
+  metrics address and classifier settings without dropping the socket.
+- Read, write, idle and connection timeouts so slow clients cannot hold a
+  connection slot forever.
+- Large message bodies spill to a temp file instead of staying in memory.
+- Systemd readiness notification, service hardening, logrotate config and a
+  `mimefence health` check for the Milter socket.
+
 ## Status
 
-Phases 1 and 2 are done: core scanner, CLI, optional classifier interface,
-chunked bounded runner and optional ONNX Runtime CGO backend. Phase 3 adds the
-Milter adapter with shadow, enforce and quarantine modes, audit logging,
-metrics and per-recipient policy, but it is not deployed. The core builds
-without CGO. The scanner also reads text from zip, docx, xlsx, pptx and PDF
-attachments with bounded unpacking and stream limits.
+Core scanner, CLI, optional classifier interface, chunked bounded runner,
+optional ONNX Runtime CGO backend, Milter adapter, audit logging, metrics and
+reporting are done. MIMEFence runs in shadow mode on TouchFlows' own mail
+server. The core builds without CGO. The scanner also reads text from zip,
+docx, xlsx, pptx and PDF attachments with bounded unpacking and stream limits.
 
 ## Use
 
@@ -377,6 +406,11 @@ docs/                    design, plan, integration guides
 ```
 
 The inspection core must be callable without Postfix or an MTA.
+
+## Support
+
+- [GitHub Sponsors](https://github.com/sponsors/marktamis)
+- [Buy Me a Coffee](https://buymeacoffee.com/marktamis)
 
 ## License
 
