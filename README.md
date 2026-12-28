@@ -290,7 +290,12 @@ example `attack` and `harmful`), both overall and split by scan status
 `--block-min-severity` or `--block-rules` it adds a `simulation` object with
 `would_block` under the proposed settings and `would_block_rules`, the ranked
 rules that trigger those blocks. The simulation applies the block threshold
-and block rule list to each recorded finding, the same way the Milter does. For older audit lines without `finding_details`, it falls back to
+and block rule list to each recorded finding, the same way the Milter does. A
+finding with an empty rule ID can still count in `would_block`, but adds no
+entry to `would_block_rules`. The simulation also includes `threshold_sweep`,
+which gives `would_block`, `would_block_rules` and `unknown_severity` for both
+`medium` and `high` with the same `block_rules` filter, so one run compares
+both thresholds. For older audit lines without `finding_details`, it falls back to
 `max_severity`: lines without it count as medium for a medium threshold and
 as `unknown_severity` for a high threshold. It never contains message content.
 

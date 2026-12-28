@@ -35,14 +35,23 @@ type scoreRange struct {
 	Max   float64 `json:"max"`
 }
 
-// reportSimulation shows how many audited suspicious messages would be
-// blocked under proposed enforce settings.
-type reportSimulation struct {
+// reportThreshold is one severity threshold in the simulation sweep.
+type reportThreshold struct {
 	MinSeverity     string       `json:"min_severity"`
-	BlockRules      []string     `json:"block_rules,omitempty"`
 	WouldBlock      int          `json:"would_block"`
 	WouldBlockRules []countEntry `json:"would_block_rules,omitempty"`
 	UnknownSeverity int          `json:"unknown_severity,omitempty"`
+}
+
+// reportSimulation shows how many audited suspicious messages would be
+// blocked under proposed enforce settings.
+type reportSimulation struct {
+	MinSeverity     string            `json:"min_severity"`
+	BlockRules      []string          `json:"block_rules,omitempty"`
+	WouldBlock      int               `json:"would_block"`
+	WouldBlockRules []countEntry      `json:"would_block_rules,omitempty"`
+	UnknownSeverity int               `json:"unknown_severity,omitempty"`
+	ThresholdSweep  []reportThreshold `json:"threshold_sweep,omitempty"`
 }
 
 // auditReport summarizes an audit log to show the impact of switching from
@@ -68,6 +77,16 @@ type reportOptions struct {
 	simulate    bool
 	minSeverity string
 	blockRules  []string
+}
+
+// simulationThresholds is the fixed order of the threshold sweep.
+var simulationThresholds = []string{"medium", "high"}
+
+// simulationTally collects simulation counts for one threshold.
+type simulationTally struct {
+	wouldBlock int
+	unknown    int
+	blockRules map[string]int
 }
 
 const maxReportItems = 10
@@ -158,6 +177,7 @@ type auditAccumulator struct {
 	recipients          map[string]int
 	simulation          reportSimulation
 	blockRules          map[string]int
+	sweep               map[string]*simulationTally
 }
 
 func newAuditAccumulator(opts reportOptions) *auditAccumulator {
@@ -169,9 +189,13 @@ func newAuditAccumulator(opts reportOptions) *auditAccumulator {
 		scoreRangesByStatus: make(map[string]map[string]scoreRange),
 		recipients:          make(map[string]int),
 		blockRules:          make(map[string]int),
+		sweep:               make(map[string]*simulationTally, len(simulationThresholds)),
 	}
 	if opts.simulate {
 		a.simulation = reportSimulation{MinSeverity: opts.minSeverity, BlockRules: opts.blockRules}
+		for _, min := range simulationThresholds {
+			a.sweep[min] = &simulationTally{blockRules: make(map[string]int)}
+		}
 	}
 	return a
 }
@@ -231,6 +255,21 @@ func (a *auditAccumulator) add(r io.Reader) error {
 				if unknown {
 					a.simulation.UnknownSeverity++
 				}
+				for _, min := range simulationThresholds {
+					tally := a.sweep[min]
+					opts := a.opts
+					opts.minSeverity = min
+					blocked, unknown, blockRules := wouldBlock(e, opts)
+					if blocked {
+						tally.wouldBlock++
+						for _, id := range blockRules {
+							tally.blockRules[id]++
+						}
+					}
+					if unknown {
+						tally.unknown++
+					}
+				}
 			}
 		case string(verdict.StatusUnavailable):
 			a.unavailable++
@@ -260,6 +299,15 @@ func (a *auditAccumulator) report() auditReport {
 	if a.opts.simulate {
 		sim := a.simulation
 		sim.WouldBlockRules = topCounts(a.blockRules)
+		for _, min := range simulationThresholds {
+			tally := a.sweep[min]
+			sim.ThresholdSweep = append(sim.ThresholdSweep, reportThreshold{
+				MinSeverity:     min,
+				WouldBlock:      tally.wouldBlock,
+				WouldBlockRules: topCounts(tally.blockRules),
+				UnknownSeverity: tally.unknown,
+			})
+		}
 		report.Simulation = &sim
 	}
 	return report
@@ -376,7 +424,8 @@ func (g *gzipReadCloser) Close() error {
 
 // wouldBlock reports whether an audit event would be rejected under the
 // proposed enforce settings, and which rule IDs drive the block. Events with
-// finding_details use the same per-finding block check as the Milter. Legacy
+// finding_details use the same per-finding block check as the Milter; findings
+// with an empty rule ID can block but add no rule ID. Legacy
 // events without finding_details fall back to max_severity and rules; lines
 // without max_severity count as medium for a medium threshold and as unknown
 // for a high threshold instead.
@@ -386,8 +435,10 @@ func wouldBlock(e telemetry.AuditEvent, opts reportOptions) (blocked bool, unkno
 		for _, f := range e.FindingDetails {
 			findings = append(findings, verdict.Finding{RuleID: f.RuleID, Severity: verdict.Severity(f.Severity)})
 		}
-		ids := policy.BlockingRuleIDs(findings, opts.minSeverity, opts.blockRules)
-		return len(ids) > 0, false, ids
+		// Match ShouldBlock so mail with an empty rule ID still counts as
+		// blocked; BlockingRuleIDs lists only the named rules that drive it.
+		return policy.ShouldBlock(findings, opts.minSeverity, opts.blockRules), false,
+			policy.BlockingRuleIDs(findings, opts.minSeverity, opts.blockRules)
 	}
 	ids := splitRules(e.Rules)
 	if len(opts.blockRules) > 0 {
