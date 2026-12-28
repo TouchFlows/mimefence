@@ -76,6 +76,9 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
 		return 2
 	}
+	for _, warning := range cfg.Warnings {
+		fmt.Fprintf(stderr, "mimefence: config: %s\n", warning)
+	}
 	if set["socket"] {
 		cfg.Milter.Socket = *socketFlag
 	}
@@ -192,6 +195,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 				cfg.Milter.BlockRules = append(cfg.Milter.BlockRules, id)
 			}
 		}
+		warnRuleIDProblems(stderr, "--block-rules", cfg.Milter.BlockRules)
 	}
 	if cfg.Milter.MaxMessageBytes <= 0 {
 		fmt.Fprintf(stderr, "mimefence: config: milter max_message_bytes must be > 0, got %d\n", cfg.Milter.MaxMessageBytes)
@@ -258,6 +262,9 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		if err != nil {
 			logger.Printf("reload config: %v", err)
 			return
+		}
+		for _, warning := range fresh.Warnings {
+			logger.Printf("reload config: %s", warning)
 		}
 		next := current
 		if !set["mode"] {

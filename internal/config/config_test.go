@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
@@ -177,6 +178,24 @@ func TestParseBlockThreshold(t *testing.T) {
 	}
 	if cfg.Milter.BlockMinSeverity != "medium" {
 		t.Fatalf("default block_min_severity = %q, want medium", cfg.Milter.BlockMinSeverity)
+	}
+}
+
+func TestParseWarnsOnBlockRuleIDs(t *testing.T) {
+	cfg, err := Parse([]byte(`{"milter":{"block_rules":["PI-002","BAD-001","PI-002"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `milter block_rules: unknown rule ID "BAD-001"|milter block_rules: duplicate rule ID "PI-002"`
+	if got := strings.Join(cfg.Warnings, "|"); got != want {
+		t.Fatalf("warnings = %q, want %q", got, want)
+	}
+	cfg, err = Parse([]byte(`{"milter":{"block_rules":["PI-001","CLF-001"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Warnings) != 0 {
+		t.Fatalf("valid block rules produced warnings: %v", cfg.Warnings)
 	}
 }
 

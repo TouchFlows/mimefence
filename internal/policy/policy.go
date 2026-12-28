@@ -3,6 +3,7 @@
 package policy
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -217,6 +218,38 @@ func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []st
 		}
 	}
 	return false
+}
+
+// knownRuleIDs lists the scanner rule IDs that can appear in findings. Keep it
+// in sync with the deterministic and classifier rules.
+var knownRuleIDs = map[string]bool{
+	"PI-001": true, "PI-002": true, "PI-003": true,
+	"PI-004": true, "PI-005": true, "PI-006": true,
+	"PI-007": true, "PI-008": true, "PI-009": true,
+	"UNI-BIDI": true, "UNI-TAG": true, "UNI-ZW": true,
+	"CLF-001": true, "CLF-002": true,
+}
+
+// RuleIDWarnings returns a warning for each duplicate or unknown rule ID in
+// input order. Empty IDs are skipped.
+func RuleIDWarnings(ruleIDs []string) []string {
+	seen := make(map[string]bool, len(ruleIDs))
+	var warnings []string
+	for _, raw := range ruleIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if seen[id] {
+			warnings = append(warnings, fmt.Sprintf("duplicate rule ID %q", id))
+			continue
+		}
+		seen[id] = true
+		if !knownRuleIDs[id] {
+			warnings = append(warnings, fmt.Sprintf("unknown rule ID %q", id))
+		}
+	}
+	return warnings
 }
 
 // BlockingRuleIDs returns the deduplicated rule IDs of the findings that meet
