@@ -231,3 +231,11 @@ func TestLoadReadsFile(t *testing.T) {
 		t.Fatal("missing config accepted")
 	}
 }
+
+func FuzzParseConfig(f *testing.F) {
+	f.Add([]byte(`{"milter":{"mode":"shadow"}}`))
+	f.Add([]byte(`{"classifier":{"backend":"onnx","model":"m.onnx","tokenizer":"t.json"}}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = Parse(data)
+	})
+}

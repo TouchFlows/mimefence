@@ -930,3 +930,11 @@ func TestReportCommandTimeRangeComparison(t *testing.T) {
 		t.Fatalf("stdout missing comparison: %s", stdout.String())
 	}
 }
+
+func FuzzSummarizeAuditLog(f *testing.F) {
+	f.Add([]byte(`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}` + "\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = summarizeAuditLogWithOptions(bytes.NewReader(data), reportOptions{})
+		_, _ = summarizeAuditLogWithOptions(bytes.NewReader(data), reportOptions{simulate: true, minSeverity: "medium"})
+	})
+}
