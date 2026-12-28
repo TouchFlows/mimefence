@@ -256,7 +256,6 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		}
 		comparison.Path = *auditLogFlag
 		comparison.Files = nil
-		comparison.Comparison = nil
 		report.Comparison = &comparison
 	}
 

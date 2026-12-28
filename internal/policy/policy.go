@@ -179,7 +179,7 @@ func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultM
 		hasScan = true
 		modeRank := ModeRank(candidateMode)
 		severityRankValue := severityRank(candidateMin)
-		if modeRank > bestRank || (modeRank == bestRank && modeRank > 0 && severityRankValue > bestSeverityRank) {
+		if modeRank > bestRank || (modeRank == bestRank && severityRankValue > bestSeverityRank) {
 			best = RecipientResolution{
 				Mode:             candidateMode,
 				BlockMinSeverity: candidateMin,
