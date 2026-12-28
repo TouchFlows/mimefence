@@ -172,3 +172,30 @@ func TestResolveRecipientMode(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldBlock(t *testing.T) {
+	medium := []verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityMedium}}
+	high := []verdict.Finding{{RuleID: "PI-002", Severity: verdict.SeverityHigh}}
+	tests := []struct {
+		name     string
+		findings []verdict.Finding
+		min      string
+		rules    []string
+		want     bool
+	}{
+		{"no findings", nil, "medium", nil, false},
+		{"default any medium blocks", medium, "", nil, true},
+		{"high threshold skips medium", medium, "high", nil, false},
+		{"high threshold blocks high", high, "high", nil, true},
+		{"listed rule blocks", medium, "medium", []string{"PI-001"}, true},
+		{"unlisted rule does not block", medium, "medium", []string{"CLF-001"}, false},
+		{"unknown severity does not block", []verdict.Finding{{RuleID: "X", Severity: "low"}}, "medium", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ShouldBlock(tc.findings, tc.min, tc.rules); got != tc.want {
+				t.Fatalf("ShouldBlock = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

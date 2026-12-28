@@ -119,11 +119,11 @@ func TestMilterConfigDefaultsAndParse(t *testing.T) {
 	if cfg.Milter.Socket != "/var/spool/postfix/mimefence/mimefence.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "30s" || cfg.Milter.MaxMessageBytes != 64<<20 || cfg.Milter.MaxConnections != 64 || cfg.Milter.AuditLog != "" {
 		t.Fatalf("milter defaults = %+v", cfg.Milter)
 	}
-	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s","max_message_bytes":1024,"max_connections":5,"audit_log":"/var/log/mimefence/audit.jsonl"}}`))
+	cfg, err := Parse([]byte(`{"milter":{"socket":"/tmp/m.sock","mode":"shadow","scan_timeout":"5s","max_message_bytes":1024,"max_connections":5,"audit_log":"/var/log/mimefence/audit.jsonl","metrics_addr":"127.0.0.1:9090"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" || cfg.Milter.MaxMessageBytes != 1024 || cfg.Milter.MaxConnections != 5 || cfg.Milter.AuditLog != "/var/log/mimefence/audit.jsonl" {
+	if cfg.Milter.Socket != "/tmp/m.sock" || cfg.Milter.Mode != "shadow" || cfg.Milter.ScanTimeout != "5s" || cfg.Milter.MaxMessageBytes != 1024 || cfg.Milter.MaxConnections != 5 || cfg.Milter.AuditLog != "/var/log/mimefence/audit.jsonl" || cfg.Milter.MetricsAddr != "127.0.0.1:9090" {
 		t.Fatalf("milter config = %+v", cfg.Milter)
 	}
 }
@@ -140,10 +140,30 @@ func TestParseRejectsInvalidMilterConfig(t *testing.T) {
 		`{"milter":{"unknown":1}}`,
 		`{"milter":{"recipient_policies":[{"match":"","mode":"shadow"}]}}`,
 		`{"milter":{"recipient_policies":[{"match":"*@example.com","mode":"bogus"}]}}`,
+		`{"milter":{"block_min_severity":"low"}}`,
+		`{"milter":{"block_rules":[""]}}`,
+		`{"milter":{"recipient_policies":[{"match":"*@example.com","mode":"shadow"},{"match":"*@EXAMPLE.com","mode":"enforce"}]}}`,
 	} {
 		if _, err := Parse([]byte(raw)); err == nil {
 			t.Fatalf("Parse(%s) accepted invalid milter config", raw)
 		}
+	}
+}
+
+func TestParseBlockThreshold(t *testing.T) {
+	cfg, err := Parse([]byte(`{"milter":{"block_min_severity":"high","block_rules":["PI-002","CLF-001"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Milter.BlockMinSeverity != "high" || len(cfg.Milter.BlockRules) != 2 {
+		t.Fatalf("block config = %+v", cfg.Milter)
+	}
+	cfg, err = Parse([]byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Milter.BlockMinSeverity != "medium" {
+		t.Fatalf("default block_min_severity = %q, want medium", cfg.Milter.BlockMinSeverity)
 	}
 }
 

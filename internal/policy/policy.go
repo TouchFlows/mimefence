@@ -17,7 +17,8 @@ const (
 	// ModeEnforce rejects suspicious messages while letting clean/unavailable continue.
 	ModeEnforce = "enforce"
 
-	// ModeQuarantine temporarily rejects suspicious mail (tempfail) so the MTA can retry delivery.
+	// ModeQuarantine keeps delivery of suspicious mail but marks it with the
+	// mode and status headers so a Sieve rule can move it to a quarantine folder.
 	ModeQuarantine = "quarantine"
 
 	// ModeSkip means do not scan the message for this recipient.
@@ -168,6 +169,47 @@ func matchPattern(pattern, rcpt string) bool {
 	}
 	if strings.HasPrefix(p, "*@") {
 		return strings.HasSuffix(rcpt, p[1:])
+	}
+	return false
+}
+
+// severityRank orders finding severities. Unknown severities rank as 0.
+func severityRank(s string) int {
+	switch s {
+	case "", string(verdict.SeverityMedium):
+		return 1
+	case string(verdict.SeverityHigh):
+		return 2
+	default:
+		return 0
+	}
+}
+
+// ShouldBlock reports whether findings meet the block threshold. minSeverity
+// is "medium" (the default, so any finding blocks) or "high". When blockRules
+// is not empty, only findings whose rule ID is listed can block.
+func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []string) bool {
+	min := severityRank(minSeverity)
+	if min == 0 {
+		min = severityRank(string(verdict.SeverityMedium))
+	}
+	var allowed map[string]bool
+	if len(blockRules) > 0 {
+		allowed = make(map[string]bool, len(blockRules))
+		for _, id := range blockRules {
+			if id = strings.TrimSpace(id); id != "" {
+				allowed[id] = true
+			}
+		}
+	}
+	for _, f := range findings {
+		if severityRank(string(f.Severity)) < min {
+			continue
+		}
+		if allowed != nil && !allowed[f.RuleID] {
+			continue
+		}
+		return true
 	}
 	return false
 }
