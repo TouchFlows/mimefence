@@ -235,6 +235,10 @@ func Extract(m *Message) Extraction {
 	var ex Extraction
 	var visibleParts, hiddenParts, rawHTML []string
 	for _, part := range m.Parts {
+		if isPDFPart(part) {
+			ex.Segments = append(ex.Segments, extractPDF(part)...)
+			continue
+		}
 		if isZipPart(part) {
 			ex.Segments = append(ex.Segments, extractArchive(part)...)
 			continue
