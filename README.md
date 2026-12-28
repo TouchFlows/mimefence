@@ -242,11 +242,14 @@ switching to enforce or quarantine:
 mimefence report --audit-log /var/log/mimefence/audit.jsonl
 ```
 
-It prints JSON with events, scanned, clean, suspicious, unavailable, malformed
-line count, the top rules and recipients behind suspicious mail, full rule
-counts over scanned mail, and the count, min and max of each recorded raw
-classifier score (for example `attack` and `harmful`). It never contains
-message content.
+It reads the given audit log and its rotated siblings in the same directory
+(`name.1`, `name.2.gz`, and so on) and lists them in `files`. It prints JSON
+with events, scanned, clean, suspicious, unavailable, malformed line count, the
+top rules and recipients behind suspicious mail, full rule counts over scanned
+mail, and the count, min and max of each recorded raw classifier score (for
+example `attack` and `harmful`), both overall and split by scan status
+(`clean`, `suspicious`) in `score_ranges_by_status`. It never contains message
+content.
 
 ## Sieve example (quarantine mode)
 
