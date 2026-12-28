@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -66,6 +67,12 @@ const (
 	maxReservedHeaders = 64
 	maxReservedNames   = 16
 )
+
+// scanDurationBucketsMs are the upper bounds of the scan-duration histogram
+// in milliseconds. The last bucket is always +Inf.
+var scanDurationBucketsMs = []float64{10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000}
+
+const scanDurationBucketCount = 11 // len(scanDurationBucketsMs) + 1
 
 // ScanFunc inspects one raw RFC 822 message. It returns a verdict; an error
 // or panic in the function is handled as unavailable by the adapter.
@@ -152,22 +159,49 @@ func (s *Server) Update(cfg Config) error {
 
 // metrics holds atomic counters for server observations.
 type metrics struct {
-	scans       uint64
-	clean       uint64
-	suspicious  uint64
-	unavailable uint64
-	rejected    uint64
-	quarantined uint64
+	scans           uint64
+	clean           uint64
+	suspicious      uint64
+	unavailable     uint64
+	rejected        uint64
+	quarantined     uint64
+	durationCount   uint64
+	durationSumMs   uint64
+	durationBuckets [scanDurationBucketCount]uint64
+}
+
+// DurationBucket is one scan-duration histogram bucket.
+type DurationBucket struct {
+	UpperBoundMs float64
+	Count        uint64
 }
 
 // Metrics is a snapshot of server counters.
 type Metrics struct {
-	Scans       uint64
-	Clean       uint64
-	Suspicious  uint64
-	Unavailable uint64
-	Rejected    uint64
-	Quarantined uint64
+	Scans           uint64
+	Clean           uint64
+	Suspicious      uint64
+	Unavailable     uint64
+	Rejected        uint64
+	Quarantined     uint64
+	DurationCount   uint64
+	DurationSumMs   uint64
+	DurationBuckets []DurationBucket
+}
+
+// recordDuration adds one scan duration to the histogram.
+func (s *Server) recordDuration(d time.Duration) {
+	ms := d.Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	idx := 0
+	for idx < len(scanDurationBucketsMs) && float64(ms) > scanDurationBucketsMs[idx] {
+		idx++
+	}
+	atomic.AddUint64(&s.metrics.durationCount, 1)
+	atomic.AddUint64(&s.metrics.durationSumMs, uint64(ms))
+	atomic.AddUint64(&s.metrics.durationBuckets[idx], 1)
 }
 
 // New validates cfg and returns a server.
@@ -235,13 +269,21 @@ func normalizeConfig(cfg *Config) error {
 
 // Metrics returns a snapshot of server counters.
 func (s *Server) Metrics() Metrics {
+	buckets := make([]DurationBucket, 0, scanDurationBucketCount)
+	for i, bound := range scanDurationBucketsMs {
+		buckets = append(buckets, DurationBucket{UpperBoundMs: bound, Count: atomic.LoadUint64(&s.metrics.durationBuckets[i])})
+	}
+	buckets = append(buckets, DurationBucket{UpperBoundMs: math.Inf(1), Count: atomic.LoadUint64(&s.metrics.durationBuckets[scanDurationBucketCount-1])})
 	return Metrics{
-		Scans:       atomic.LoadUint64(&s.metrics.scans),
-		Clean:       atomic.LoadUint64(&s.metrics.clean),
-		Suspicious:  atomic.LoadUint64(&s.metrics.suspicious),
-		Unavailable: atomic.LoadUint64(&s.metrics.unavailable),
-		Rejected:    atomic.LoadUint64(&s.metrics.rejected),
-		Quarantined: atomic.LoadUint64(&s.metrics.quarantined),
+		Scans:           atomic.LoadUint64(&s.metrics.scans),
+		Clean:           atomic.LoadUint64(&s.metrics.clean),
+		Suspicious:      atomic.LoadUint64(&s.metrics.suspicious),
+		Unavailable:     atomic.LoadUint64(&s.metrics.unavailable),
+		Rejected:        atomic.LoadUint64(&s.metrics.rejected),
+		Quarantined:     atomic.LoadUint64(&s.metrics.quarantined),
+		DurationCount:   atomic.LoadUint64(&s.metrics.durationCount),
+		DurationSumMs:   atomic.LoadUint64(&s.metrics.durationSumMs),
+		DurationBuckets: buckets,
 	}
 }
 
@@ -638,6 +680,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			start := time.Now()
 			v = s.scan(ctx, s.rawMessage())
 			elapsed = time.Since(start)
+			s.server.recordDuration(elapsed)
 		}
 	}
 

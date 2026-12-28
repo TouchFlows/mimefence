@@ -1,0 +1,70 @@
+package main
+
+import (
+	"io"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/TouchFlows/mimefence/internal/adapter/milter"
+)
+
+func TestWriteMetrics(t *testing.T) {
+	m := milter.Metrics{
+		Scans:         4,
+		Clean:         2,
+		Suspicious:    1,
+		Unavailable:   1,
+		Rejected:      1,
+		Quarantined:   0,
+		DurationCount: 3,
+		DurationSumMs: 1065,
+		DurationBuckets: []milter.DurationBucket{
+			{UpperBoundMs: 10, Count: 1},
+			{UpperBoundMs: 50, Count: 0},
+			{UpperBoundMs: 100, Count: 1},
+			{UpperBoundMs: 1000, Count: 0},
+			{UpperBoundMs: 30000, Count: 1},
+		},
+	}
+	var b strings.Builder
+	writeMetrics(&b, m)
+	out := b.String()
+	for _, want := range []string{
+		"mimefence_milter_scans_total 4\n",
+		"mimefence_milter_unavailable_total 1\n",
+		"mimefence_milter_scan_duration_ms_bucket{le=\"10\"} 1\n",
+		"mimefence_milter_scan_duration_ms_bucket{le=\"50\"} 1\n",
+		"mimefence_milter_scan_duration_ms_bucket{le=\"100\"} 2\n",
+		"mimefence_milter_scan_duration_ms_bucket{le=\"1000\"} 2\n",
+		"mimefence_milter_scan_duration_ms_bucket{le=\"30000\"} 3\n",
+		"mimefence_milter_scan_duration_ms_sum 1065\n",
+		"mimefence_milter_scan_duration_ms_count 3\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("metrics output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestMetricsHandler(t *testing.T) {
+	srv, err := milter.New(milter.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	rec := httptest.NewRecorder()
+	newMetricsHandler(srv).ServeHTTP(rec, req)
+	resp := rec.Result()
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "mimefence_milter_scans_total 0") {
+		t.Fatalf("body = %q", string(body))
+	}
+}

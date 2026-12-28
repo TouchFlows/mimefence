@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -29,6 +30,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	maxMessageFlag := fs.Int("max-message-bytes", 0, "maximum buffered message bytes (0 uses the default from config)")
 	maxConnectionsFlag := fs.Int("max-connections", 0, "maximum concurrent Milter connections (0 uses the default from config)")
 	auditLogFlag := fs.String("audit-log", "", "path to audit log file (JSON lines; empty disables)")
+	metricsAddrFlag := fs.String("metrics-addr", "", "HTTP listen address for /metrics (e.g. 127.0.0.1:9090; empty disables)")
 	auditRedactFlag := fs.Bool("audit-redact-recipients", false, "hide recipient local parts in the audit log")
 	blockMinSeverityFlag := fs.String("block-min-severity", "", "minimum finding severity that blocks mail: medium or high (default from config)")
 	blockRulesFlag := fs.String("block-rules", "", "comma-separated rule IDs that block mail (empty allows all rules)")
@@ -109,6 +111,9 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	auditPath := cfg.Milter.AuditLog
 	if set["audit-log"] {
 		auditPath = *auditLogFlag
+	}
+	if set["metrics-addr"] {
+		cfg.Milter.MetricsAddr = *metricsAddrFlag
 	}
 	if set["audit-redact-recipients"] {
 		cfg.Milter.AuditRedactRecipients = *auditRedactFlag
@@ -260,6 +265,19 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 	}()
 
+	if addr := strings.TrimSpace(cfg.Milter.MetricsAddr); addr != "" {
+		httpSrv := &http.Server{Addr: addr, Handler: newMetricsHandler(srv)}
+		go func() {
+			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				logger.Printf("metrics server: %v", err)
+			}
+		}()
+		go func() {
+			<-ctx.Done()
+			_ = httpSrv.Close()
+		}()
+		logger.Printf("serving metrics on %s/metrics", addr)
+	}
 	logger.Printf("listening on %s (mode=%s)", cfg.Milter.Socket, cfg.Milter.Mode)
 	if err := srv.Run(ctx); err != nil {
 		fmt.Fprintf(stderr, "mimefence: milter: %v\n", err)
