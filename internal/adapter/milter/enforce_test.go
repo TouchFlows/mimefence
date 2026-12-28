@@ -42,6 +42,50 @@ func TestEnforceModeRejectsSuspicious(t *testing.T) {
 	}
 }
 
+func TestEnforceModeBlocksOnlyAtThreshold(t *testing.T) {
+	mediumFinding := func(context.Context, []byte) verdict.Verdict {
+		return verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityMedium}})
+	}
+	sock := startTestServer(t, Config{
+		Mode:             policy.ModeEnforce,
+		BlockMinSeverity: string(verdict.SeverityHigh),
+		Scan:             mediumFinding,
+	})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("medium finding below high threshold: last response = %q, want continue", responses[len(responses)-1].cmd)
+	}
+
+	sockHigh := startTestServer(t, Config{
+		Mode:             policy.ModeEnforce,
+		BlockMinSeverity: string(verdict.SeverityHigh),
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{{RuleID: "PI-002", Severity: verdict.SeverityHigh}})
+		},
+	})
+	c2 := newTestClient(t, sockHigh)
+	responses2 := c2.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	if responses2[len(responses2)-1].cmd != respReject {
+		t.Fatalf("high finding: last response = %q, want reject", responses2[len(responses2)-1].cmd)
+	}
+}
+
+func TestEnforceModeBlockRules(t *testing.T) {
+	sock := startTestServer(t, Config{
+		Mode:       policy.ModeEnforce,
+		BlockRules: []string{"CLF-001"},
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityHigh}})
+		},
+	})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("unlisted rule: last response = %q, want continue", responses[len(responses)-1].cmd)
+	}
+}
+
 func TestEnforceModeContinuesClean(t *testing.T) {
 	var scanned int32
 	sock := startTestServer(t, Config{

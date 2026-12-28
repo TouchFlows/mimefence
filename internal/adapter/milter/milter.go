@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -64,6 +65,9 @@ const (
 	maxPacketSize      = 1 << 20
 	maxReservedHeaders = 64
 	maxReservedNames   = 16
+	// bodySpillThreshold is the buffered body size after which the body is
+	// moved to a temp file instead of staying in memory.
+	bodySpillThreshold = 1 << 20
 )
 
 // ScanFunc inspects one raw RFC 822 message. It returns a verdict; an error
@@ -90,8 +94,16 @@ type Config struct {
 	MaxConnections int
 	// Scan is the inspection function. A nil Scan returns unavailable.
 	Scan ScanFunc
+	// Ready is called once the socket is listening. It is used to notify
+	// systemd (sd_notify) that the service can accept connections.
+	Ready func()
 	// Logf receives safe operational logs. Message content is never logged.
 	Logf func(format string, args ...any)
+	// BlockMinSeverity is the minimum finding severity that blocks mail in
+	// enforce mode: "medium" (default, so any finding blocks) or "high".
+	BlockMinSeverity string
+	// BlockRules limits blocking to these rule IDs. Empty allows all rules.
+	BlockRules []string
 	// AuditLog receives one structured audit record per handled message. Nil
 	// disables audit logging. Message content is never included. Custom
 	// callbacks must be safe for concurrent use: they are called from one
@@ -103,61 +115,152 @@ type Config struct {
 type Server struct {
 	cfg     Config
 	metrics metrics
+	rt      atomic.Pointer[runtimeConfig]
 }
+
+// runtimeConfig holds the settings that can change on reload. Sessions read a
+// snapshot so a reload never tears one message.
+type runtimeConfig struct {
+	mode              string
+	recipientPolicies []policy.RecipientRule
+	scanTimeout       time.Duration
+	maxMessageBytes   int
+	maxConnections    int
+	blockMinSeverity  string
+	blockRules        []string
+}
+
+func runtimeFrom(cfg Config) *runtimeConfig {
+	return &runtimeConfig{
+		mode:              cfg.Mode,
+		recipientPolicies: append([]policy.RecipientRule(nil), cfg.RecipientPolicies...),
+		scanTimeout:       cfg.ScanTimeout,
+		maxMessageBytes:   cfg.MaxMessageBytes,
+		maxConnections:    cfg.MaxConnections,
+		blockMinSeverity:  cfg.BlockMinSeverity,
+		blockRules:        append([]string(nil), cfg.BlockRules...),
+	}
+}
+
+func (s *Server) runtime() *runtimeConfig {
+	return s.rt.Load()
+}
+
+// Update replaces the reloadable settings. Static settings such as the
+// socket, scanner and logging callbacks stay as configured at startup.
+func (s *Server) Update(cfg Config) error {
+	if err := normalizeConfig(&cfg); err != nil {
+		return err
+	}
+	s.rt.Store(runtimeFrom(cfg))
+	return nil
+}
+
+// scanDurationBucketsMs are the upper bounds of the scan-duration histogram
+// in milliseconds. The last bucket is always +Inf.
+var scanDurationBucketsMs = []float64{10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000}
+
+const scanDurationBucketCount = 11 // len(scanDurationBucketsMs) + 1
 
 // metrics holds atomic counters for server observations.
 type metrics struct {
-	scans       uint64
-	clean       uint64
-	suspicious  uint64
-	unavailable uint64
-	rejected    uint64
-	tempfailed  uint64
+	scans           uint64
+	clean           uint64
+	suspicious      uint64
+	unavailable     uint64
+	rejected        uint64
+	quarantined     uint64
+	durationCount   uint64
+	durationSumMs   uint64
+	durationBuckets [scanDurationBucketCount]uint64
+}
+
+// DurationBucket is one scan-duration histogram bucket.
+type DurationBucket struct {
+	UpperBoundMs float64
+	Count        uint64
 }
 
 // Metrics is a snapshot of server counters.
 type Metrics struct {
-	Scans       uint64
-	Clean       uint64
-	Suspicious  uint64
-	Unavailable uint64
-	Rejected    uint64
-	Tempfailed  uint64
+	Scans           uint64
+	Clean           uint64
+	Suspicious      uint64
+	Unavailable     uint64
+	Rejected        uint64
+	Quarantined     uint64
+	DurationCount   uint64
+	DurationSumMs   uint64
+	DurationBuckets []DurationBucket
+}
+
+// recordDuration adds one scan duration to the histogram.
+func (s *Server) recordDuration(d time.Duration) {
+	ms := d.Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	s.srvBucketsAdd(ms)
+}
+
+func (s *Server) srvBucketsAdd(ms int64) {
+	idx := 0
+	for idx < len(scanDurationBucketsMs) && float64(ms) > scanDurationBucketsMs[idx] {
+		idx++
+	}
+	atomic.AddUint64(&s.metrics.durationCount, 1)
+	atomic.AddUint64(&s.metrics.durationSumMs, uint64(ms))
+	atomic.AddUint64(&s.metrics.durationBuckets[idx], 1)
 }
 
 // New validates cfg and returns a server.
 func New(cfg Config) (*Server, error) {
+	if err := normalizeConfig(&cfg); err != nil {
+		return nil, err
+	}
+	srv := &Server{cfg: cfg, metrics: metrics{}}
+	srv.rt.Store(runtimeFrom(cfg))
+	return srv, nil
+}
+
+func normalizeConfig(cfg *Config) error {
 	if cfg.Mode == "" {
 		cfg.Mode = policy.ModeShadow
 	}
 	if !policy.ValidMode(cfg.Mode) {
-		return nil, fmt.Errorf("unsupported milter mode %q", cfg.Mode)
+		return fmt.Errorf("unsupported milter mode %q", cfg.Mode)
 	}
 	for i, rp := range cfg.RecipientPolicies {
 		if strings.TrimSpace(rp.Pattern) == "" {
-			return nil, fmt.Errorf("recipient policy %d: pattern must not be empty", i)
+			return fmt.Errorf("recipient policy %d: pattern must not be empty", i)
 		}
 		if !policy.ValidRecipientMode(rp.Mode) {
-			return nil, fmt.Errorf("invalid recipient mode %q for pattern %q", rp.Mode, rp.Pattern)
+			return fmt.Errorf("invalid recipient mode %q for pattern %q", rp.Mode, rp.Pattern)
 		}
 	}
 	if cfg.ScanTimeout < 0 {
-		return nil, fmt.Errorf("scan timeout must be > 0, got %s", cfg.ScanTimeout)
+		return fmt.Errorf("scan timeout must be > 0, got %s", cfg.ScanTimeout)
 	}
 	if cfg.ScanTimeout == 0 {
 		cfg.ScanTimeout = defaultScanTimeout
 	}
 	if cfg.MaxMessageBytes < 0 {
-		return nil, fmt.Errorf("max message bytes must be > 0, got %d", cfg.MaxMessageBytes)
+		return fmt.Errorf("max message bytes must be > 0, got %d", cfg.MaxMessageBytes)
 	}
 	if cfg.MaxMessageBytes == 0 {
 		cfg.MaxMessageBytes = policy.DefaultMilterMaxMessageBytes
 	}
 	if cfg.MaxConnections < 0 {
-		return nil, fmt.Errorf("max connections must be > 0, got %d", cfg.MaxConnections)
+		return fmt.Errorf("max connections must be > 0, got %d", cfg.MaxConnections)
 	}
 	if cfg.MaxConnections == 0 {
 		cfg.MaxConnections = policy.DefaultMilterMaxConnections
+	}
+	if cfg.BlockMinSeverity == "" {
+		cfg.BlockMinSeverity = string(verdict.SeverityMedium)
+	}
+	if cfg.BlockMinSeverity != string(verdict.SeverityMedium) && cfg.BlockMinSeverity != string(verdict.SeverityHigh) {
+		return fmt.Errorf("block min severity must be medium or high, got %q", cfg.BlockMinSeverity)
 	}
 	if cfg.Scan == nil {
 		cfg.Scan = func(context.Context, []byte) verdict.Verdict {
@@ -170,18 +273,26 @@ func New(cfg Config) (*Server, error) {
 	if cfg.AuditLog == nil {
 		cfg.AuditLog = func(telemetry.AuditEvent) {}
 	}
-	return &Server{cfg: cfg, metrics: metrics{}}, nil
+	return nil
 }
 
 // Metrics returns a snapshot of server counters.
 func (s *Server) Metrics() Metrics {
+	buckets := make([]DurationBucket, 0, scanDurationBucketCount)
+	for i, bound := range scanDurationBucketsMs {
+		buckets = append(buckets, DurationBucket{UpperBoundMs: bound, Count: atomic.LoadUint64(&s.metrics.durationBuckets[i])})
+	}
+	buckets = append(buckets, DurationBucket{UpperBoundMs: math.Inf(1), Count: atomic.LoadUint64(&s.metrics.durationBuckets[scanDurationBucketCount-1])})
 	return Metrics{
-		Scans:       atomic.LoadUint64(&s.metrics.scans),
-		Clean:       atomic.LoadUint64(&s.metrics.clean),
-		Suspicious:  atomic.LoadUint64(&s.metrics.suspicious),
-		Unavailable: atomic.LoadUint64(&s.metrics.unavailable),
-		Rejected:    atomic.LoadUint64(&s.metrics.rejected),
-		Tempfailed:  atomic.LoadUint64(&s.metrics.tempfailed),
+		Scans:           atomic.LoadUint64(&s.metrics.scans),
+		Clean:           atomic.LoadUint64(&s.metrics.clean),
+		Suspicious:      atomic.LoadUint64(&s.metrics.suspicious),
+		Unavailable:     atomic.LoadUint64(&s.metrics.unavailable),
+		Rejected:        atomic.LoadUint64(&s.metrics.rejected),
+		Quarantined:     atomic.LoadUint64(&s.metrics.quarantined),
+		DurationCount:   atomic.LoadUint64(&s.metrics.durationCount),
+		DurationSumMs:   atomic.LoadUint64(&s.metrics.durationSumMs),
+		DurationBuckets: buckets,
 	}
 }
 
@@ -193,6 +304,9 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 	defer os.Remove(s.cfg.Socket)
+	if s.cfg.Ready != nil {
+		s.cfg.Ready()
+	}
 	return s.Serve(ctx, ln)
 }
 
@@ -272,10 +386,10 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			conn.Close()
 			continue
 		}
-		if len(conns) >= s.cfg.MaxConnections {
+		if limit := s.runtime().maxConnections; len(conns) >= limit {
 			mu.Unlock()
 			conn.Close()
-			s.cfg.Logf("connection limit reached (%d); closing new connection", s.cfg.MaxConnections)
+			s.cfg.Logf("connection limit reached (%d); closing new connection", limit)
 			continue
 		}
 		conns[conn] = true
@@ -303,6 +417,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		macros:   make(map[string]string),
 		reserved: make(map[string]reservedHeader),
 	}
+	defer sess.closeBodyFile()
 	if err := sess.run(ctx); err != nil && !isNormalClose(err) {
 		s.cfg.Logf("milter connection error: %v", err)
 	}
@@ -341,6 +456,8 @@ type session struct {
 	reservedTracked  int
 	reservedOverflow bool
 	body             bytes.Buffer
+	bodyFile         *os.File
+	bodyFilePath     string
 	buffered         int
 	tooLarge         bool
 }
@@ -393,10 +510,11 @@ func (s *session) run(ctx context.Context) error {
 		case cmdBody:
 			if !s.tooLarge {
 				if s.addBytes(len(data)) {
-					_, _ = s.body.Write(data)
+					s.writeBody(data)
 				} else {
 					s.headers = nil
-					s.body = bytes.Buffer{}
+					s.body.Reset()
+					s.closeBodyFile()
 				}
 			}
 			if err := s.respondContinue(); err != nil {
@@ -551,6 +669,7 @@ func (s *session) trackReserved(name string) {
 }
 
 func (s *session) handleBodyEOM(ctx context.Context) error {
+	rt := s.server.runtime()
 	boundary := policy.Boundary{
 		DaemonPort: s.macros["daemon_port"],
 		AuthAuthen: s.macros["auth_authen"],
@@ -559,7 +678,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	external := policy.ExternalInbound(boundary)
 	mode := ""
 	if external {
-		mode = s.effectiveMode()
+		mode = s.effectiveMode(rt)
 	}
 	scan := external && mode != "" && mode != policy.ModeSkip
 	recipients := append([]string(nil), s.recipients...)
@@ -571,12 +690,13 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	)
 	if scan {
 		if s.tooLarge {
-			s.server.cfg.Logf("message exceeds %d byte limit; scan skipped", s.server.cfg.MaxMessageBytes)
+			s.server.cfg.Logf("message exceeds %d byte limit; scan skipped", rt.maxMessageBytes)
 			v = verdict.Unavailable()
 		} else {
 			start := time.Now()
 			v = s.scan(ctx, s.rawMessage())
 			elapsed = time.Since(start)
+			s.server.recordDuration(elapsed)
 		}
 	}
 
@@ -618,28 +738,23 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			atomic.AddUint64(&s.server.metrics.unavailable, 1)
 		}
 	}
-	// In enforce/quarantine mode, suspicious mail is rejected/tempfailed; everything else continues.
+	// Enforce mode rejects suspicious mail. Quarantine mode keeps delivery and
+	// relies on the X-MIMEFence-Mode and X-MIMEFence-Status headers so a Sieve
+	// rule can move the message to a quarantine folder. Everything else
+	// continues.
 	action := "continue"
-	if scan && v.Status == verdict.StatusSuspicious {
-		switch mode {
-		case policy.ModeEnforce:
-			atomic.AddUint64(&s.server.metrics.rejected, 1)
-			action = "reject"
-			if err := s.writePacket(respReject, nil); err != nil {
-				return err
-			}
-		case policy.ModeQuarantine:
-			atomic.AddUint64(&s.server.metrics.tempfailed, 1)
-			action = "tempfail"
-			if err := s.writePacket(respTempfail, nil); err != nil {
-				return err
-			}
-		default:
-			if err := s.writePacket(respContinue, nil); err != nil {
-				return err
-			}
+	blocked := scan && v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, rt.blockMinSeverity, rt.blockRules)
+	if blocked && mode == policy.ModeEnforce {
+		atomic.AddUint64(&s.server.metrics.rejected, 1)
+		action = "reject"
+		if err := s.writePacket(respReject, nil); err != nil {
+			return err
 		}
 	} else {
+		if scan && v.Status == verdict.StatusSuspicious && mode == policy.ModeQuarantine {
+			atomic.AddUint64(&s.server.metrics.quarantined, 1)
+			action = "quarantine"
+		}
 		if err := s.writePacket(respContinue, nil); err != nil {
 			return err
 		}
@@ -696,6 +811,52 @@ func (s *session) writeAddHeader(name, value string) error {
 	return s.writePacket(respAddHeader, payload)
 }
 
+func (s *session) writeBody(data []byte) {
+	if s.bodyFile == nil && s.body.Len()+len(data) <= bodySpillThreshold {
+		s.body.Write(data)
+		return
+	}
+	if s.bodyFile == nil {
+		f, err := os.CreateTemp("", "mimefence-body-*")
+		if err != nil {
+			s.server.cfg.Logf("create body spill file: %v", err)
+			s.tooLarge = true
+			s.body.Reset()
+			return
+		}
+		s.bodyFile = f
+		s.bodyFilePath = f.Name()
+		if s.body.Len() > 0 {
+			if _, err := f.Write(s.body.Bytes()); err != nil {
+				s.spillFailed(err)
+				return
+			}
+			s.body.Reset()
+		}
+	}
+	if _, err := s.bodyFile.Write(data); err != nil {
+		s.spillFailed(err)
+	}
+}
+
+func (s *session) spillFailed(err error) {
+	s.server.cfg.Logf("write body spill file: %v", err)
+	s.tooLarge = true
+	s.closeBodyFile()
+	s.body.Reset()
+}
+
+func (s *session) closeBodyFile() {
+	if s.bodyFile == nil {
+		return
+	}
+	name := s.bodyFilePath
+	_ = s.bodyFile.Close()
+	s.bodyFile = nil
+	s.bodyFilePath = ""
+	_ = os.Remove(name)
+}
+
 func (s *session) rawMessage() []byte {
 	var b bytes.Buffer
 	for _, h := range s.headers {
@@ -705,6 +866,17 @@ func (s *session) rawMessage() []byte {
 		b.WriteString("\r\n")
 	}
 	b.WriteString("\r\n")
+	if s.bodyFile != nil {
+		if _, err := s.bodyFile.Seek(0, io.SeekStart); err != nil {
+			s.server.cfg.Logf("read body spill file: %v", err)
+			return nil
+		}
+		if _, err := io.Copy(&b, s.bodyFile); err != nil {
+			s.server.cfg.Logf("read body spill file: %v", err)
+			return nil
+		}
+		return b.Bytes()
+	}
 	b.Write(s.body.Bytes())
 	return b.Bytes()
 }
@@ -714,14 +886,15 @@ func (s *session) resetMessage() {
 	s.reserved = make(map[string]reservedHeader)
 	s.reservedTracked = 0
 	s.reservedOverflow = false
-	s.body = bytes.Buffer{}
+	s.body.Reset()
+	s.closeBodyFile()
 	s.buffered = 0
 	s.tooLarge = false
 	s.recipients = nil
 }
 
 func (s *session) addBytes(n int) bool {
-	if s.tooLarge || n > s.server.cfg.MaxMessageBytes-s.buffered {
+	if s.tooLarge || n > s.server.runtime().maxMessageBytes-s.buffered {
 		s.tooLarge = true
 		return false
 	}
@@ -753,17 +926,18 @@ func (s *session) handleRcpt(data []byte) {
 	}
 }
 
-func (s *session) effectiveMode() string {
-	if len(s.server.cfg.RecipientPolicies) == 0 {
-		return s.server.cfg.Mode
+func (s *session) effectiveMode(rt *runtimeConfig) string {
+	if len(rt.recipientPolicies) == 0 {
+		return rt.mode
 	}
-	return policy.ResolveRecipientMode(s.recipients, s.server.cfg.RecipientPolicies, s.server.cfg.Mode)
+	return policy.ResolveRecipientMode(s.recipients, rt.recipientPolicies, rt.mode)
 }
 
 // scan runs Scan under a hard deadline. Panics and timeouts become
 // unavailable and never stop delivery.
 func (s *session) scan(ctx context.Context, raw []byte) verdict.Verdict {
-	scanCtx, cancel := context.WithTimeout(ctx, s.server.cfg.ScanTimeout)
+	timeout := s.server.runtime().scanTimeout
+	scanCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result := make(chan verdict.Verdict, 1)
 	go func() {
@@ -780,7 +954,7 @@ func (s *session) scan(ctx context.Context, raw []byte) verdict.Verdict {
 	case v := <-result:
 		return normalizeVerdict(v)
 	case <-scanCtx.Done():
-		s.server.cfg.Logf("scan timeout after %s", s.server.cfg.ScanTimeout)
+		s.server.cfg.Logf("scan timeout after %s", timeout)
 		return verdict.Unavailable()
 	}
 }

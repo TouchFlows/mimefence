@@ -662,9 +662,11 @@ func TestRunCreatesRestrictedSocketAndRemovesIt(t *testing.T) {
 	stale.(*net.UnixListener).SetUnlinkOnClose(false)
 	stale.Close()
 
+	ready := make(chan struct{}, 1)
 	srv, err := New(Config{
 		Socket: sock,
 		Scan:   func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+		Ready:  func() { ready <- struct{}{} },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -674,6 +676,11 @@ func TestRunCreatesRestrictedSocketAndRemovesIt(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
 
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ready was not called")
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		conn, err := net.Dial("unix", sock)
