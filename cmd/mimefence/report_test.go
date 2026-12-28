@@ -293,6 +293,80 @@ func equalThreshold(a, b reportThreshold) bool {
 	return true
 }
 
+func TestSummarizeAuditLogSimulationCandidateBlockRules(t *testing.T) {
+	input := strings.Join([]string{
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"PI-001","severity":"medium"}]}`,
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"CLF-001","severity":"high"}]}`,
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"PI-001","severity":"medium"},{"rule_id":"CLF-001","severity":"high"}]}`,
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"PI-002","severity":"high"}]}`,
+		`{"scanned":true,"status":"suspicious","max_severity":"medium","rules":"PI-002"}`,
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"","severity":"high"}]}`,
+		`{"scanned":true,"status":"clean"}`,
+	}, "\n")
+	candidates := [][]string{
+		{"CLF-001"},
+		{"PI-001", "PI-002"},
+		{},
+	}
+	report, err := summarizeAuditLogWithOptions(strings.NewReader(input), reportOptions{
+		simulate:            true,
+		minSeverity:         "high",
+		blockRules:          []string{"PI-001"},
+		candidateBlockRules: candidates,
+	})
+	if err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	if report.Simulation == nil {
+		t.Fatal("simulation is nil")
+	}
+	want := []reportCandidateRules{
+		{
+			BlockRules: []string{"CLF-001"},
+			Thresholds: []reportCandidateThreshold{
+				{MinSeverity: "medium", WouldBlock: 2, ExtraWouldBlock: 1},
+				{MinSeverity: "high", WouldBlock: 2, ExtraWouldBlock: 2},
+			},
+		},
+		{
+			BlockRules: []string{"PI-001", "PI-002"},
+			Thresholds: []reportCandidateThreshold{
+				{MinSeverity: "medium", WouldBlock: 4, ExtraWouldBlock: 2},
+				{MinSeverity: "high", WouldBlock: 1, ExtraWouldBlock: 1},
+			},
+		},
+		{
+			BlockRules: []string{},
+			Thresholds: []reportCandidateThreshold{
+				{MinSeverity: "medium", WouldBlock: 6, ExtraWouldBlock: 4},
+				{MinSeverity: "high", WouldBlock: 4, ExtraWouldBlock: 4},
+			},
+		},
+	}
+	if len(report.Simulation.CandidateBlockRules) != len(want) {
+		t.Fatalf("candidate_block_rules = %+v, want %+v", report.Simulation.CandidateBlockRules, want)
+	}
+	for i, w := range want {
+		got := report.Simulation.CandidateBlockRules[i]
+		if len(got.BlockRules) != len(w.BlockRules) {
+			t.Fatalf("candidate[%d].block_rules = %v, want %v", i, got.BlockRules, w.BlockRules)
+		}
+		for j := range w.BlockRules {
+			if got.BlockRules[j] != w.BlockRules[j] {
+				t.Fatalf("candidate[%d].block_rules = %v, want %v", i, got.BlockRules, w.BlockRules)
+			}
+		}
+		if len(got.Thresholds) != len(w.Thresholds) {
+			t.Fatalf("candidate[%d].thresholds = %+v, want %+v", i, got.Thresholds, w.Thresholds)
+		}
+		for j := range w.Thresholds {
+			if got.Thresholds[j] != w.Thresholds[j] {
+				t.Fatalf("candidate[%d].thresholds[%d] = %+v, want %+v", i, j, got.Thresholds[j], w.Thresholds[j])
+			}
+		}
+	}
+}
+
 func TestSummarizeAuditLogSimulationEmptyRuleID(t *testing.T) {
 	input := `{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"","severity":"high"}]}` + "\n"
 	report, err := summarizeAuditLogWithOptions(strings.NewReader(input), reportOptions{
@@ -438,6 +512,59 @@ func TestReportCommandSimulationFlags(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), `"simulation"`) || !strings.Contains(stdout.String(), `"would_block_rules"`) || !strings.Contains(stdout.String(), `"threshold_sweep"`) {
 		t.Fatalf("stdout missing simulation fields: %s", stdout.String())
+	}
+}
+
+func TestReportCommandCandidateBlockRulesFlags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	data := strings.Join([]string{
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"PI-001","severity":"medium"}]}`,
+		`{"scanned":true,"status":"suspicious","finding_details":[{"rule_id":"CLF-001","severity":"high"}]}`,
+	}, "\n")
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runContext(context.Background(), []string{
+		"report", "--audit-log", path, "--block-min-severity", "high", "--block-rules", "PI-001",
+		"--candidate-block-rules", "CLF-001", "--candidate-block-rules", "PI-001,CLF-001",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	var report auditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (stdout %q)", err, stdout.String())
+	}
+	if report.Simulation == nil || len(report.Simulation.CandidateBlockRules) != 2 {
+		t.Fatalf("simulation = %+v", report.Simulation)
+	}
+	if got := report.Simulation.CandidateBlockRules[0]; len(got.BlockRules) != 1 || got.BlockRules[0] != "CLF-001" || len(got.Thresholds) != 2 || got.Thresholds[0] != (reportCandidateThreshold{MinSeverity: "medium", WouldBlock: 1, ExtraWouldBlock: 1}) || got.Thresholds[1] != (reportCandidateThreshold{MinSeverity: "high", WouldBlock: 1, ExtraWouldBlock: 1}) {
+		t.Fatalf("first candidate = %+v", got)
+	}
+	if got := report.Simulation.CandidateBlockRules[1]; len(got.BlockRules) != 2 || got.BlockRules[0] != "PI-001" || got.BlockRules[1] != "CLF-001" || len(got.Thresholds) != 2 || got.Thresholds[0] != (reportCandidateThreshold{MinSeverity: "medium", WouldBlock: 2, ExtraWouldBlock: 1}) || got.Thresholds[1] != (reportCandidateThreshold{MinSeverity: "high", WouldBlock: 1, ExtraWouldBlock: 1}) {
+		t.Fatalf("second candidate = %+v", got)
+	}
+	if !strings.Contains(stdout.String(), `"candidate_block_rules"`) || !strings.Contains(stdout.String(), `"extra_would_block"`) {
+		t.Fatalf("stdout missing candidate simulation fields: %s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runContext(context.Background(), []string{
+		"report", "--audit-log", path, "--candidate-block-rules", "PI-001",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("candidate-only exit = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (stdout %q)", err, stdout.String())
+	}
+	if report.Simulation == nil || report.Simulation.MinSeverity != "medium" || report.Simulation.WouldBlock != 2 {
+		t.Fatalf("candidate-only simulation = %+v", report.Simulation)
+	}
+	if len(report.Simulation.CandidateBlockRules) != 1 || len(report.Simulation.CandidateBlockRules[0].BlockRules) != 1 || report.Simulation.CandidateBlockRules[0].BlockRules[0] != "PI-001" {
+		t.Fatalf("candidate-only rules = %+v", report.Simulation.CandidateBlockRules)
 	}
 }
 

@@ -291,6 +291,11 @@ mimefence report --audit-log /var/log/mimefence/audit.jsonl
 # Simulate proposed enforce settings:
 mimefence report --audit-log /var/log/mimefence/audit.jsonl \
   --block-min-severity high --block-rules PI-001,PI-002
+# Compare candidate block rule sets at medium and high:
+mimefence report --audit-log /var/log/mimefence/audit.jsonl \
+  --block-min-severity high --block-rules PI-001 \
+  --candidate-block-rules PI-001,CLF-001 \
+  --candidate-block-rules PI-002
 ```
 
 It reads the given audit log and its rotated siblings in the same directory
@@ -301,15 +306,25 @@ rules and recipients behind suspicious mail, full rule counts over scanned
 mail, and the count, min and max of each recorded raw classifier score (for
 example `attack` and `harmful`), both overall and split by scan status
 (`clean`, `suspicious`) in `score_ranges_by_status`. With
-`--block-min-severity` or `--block-rules`, it adds a `simulation` object. Its
-top-level fields use the selected threshold: `min_severity` (`medium` by
-default, or the `--block-min-severity` value), `would_block`,
-`would_block_rules` and, when nonzero, `unknown_severity`. `block_rules` lists
-the rule filter when set. `threshold_sweep` always lists both `medium` and
-`high` with the same `block_rules` filter, in that order. Each entry has
-`min_severity`, `would_block`, `would_block_rules` and, when nonzero,
-`unknown_severity`. The top-level counts and rules equal the sweep entry for
-the selected threshold.
+`--block-min-severity`, `--block-rules` or `--candidate-block-rules`, it adds
+a `simulation` object. Its top-level fields use the selected threshold:
+`min_severity` (`medium` by default, or the `--block-min-severity` value),
+`would_block`, `would_block_rules` and, when nonzero, `unknown_severity`.
+`block_rules` lists the rule filter when set. `threshold_sweep` always lists
+both `medium` and `high` with the same `block_rules` filter, in that order.
+Each entry has `min_severity`, `would_block`, `would_block_rules` and, when
+nonzero, `unknown_severity`. The top-level counts and rules equal the sweep
+entry for the selected threshold.
+
+Repeat `--candidate-block-rules ids` to compare alternate block rule sets in
+one run. Each value uses the same format as `--block-rules`; an empty value
+means all rules. `candidate_block_rules` lists each set in flag order under
+`block_rules`. Each set has `thresholds` for `medium` and `high`, in that
+order. Each entry has `min_severity`, `would_block` and `extra_would_block`.
+`would_block` counts messages the candidate set blocks. `extra_would_block`
+counts messages the candidate set blocks that the selected settings (the
+`--block-rules` filter, or all rules when unset) do not block at the same
+threshold.
 
 The simulation applies the block threshold and block rule list to each
 recorded finding, the same way the Milter does. A finding with an empty rule ID
