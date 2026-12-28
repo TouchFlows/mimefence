@@ -510,6 +510,9 @@ func (t *Tokenizer) Encode(text string) ([]int64, error) {
 	}
 
 	room := t.maxTokens - len(t.prefixIDs) - len(t.suffixIDs)
+	if room < 0 {
+		room = 0
+	}
 	if len(content) > room {
 		content = content[:room]
 	}
