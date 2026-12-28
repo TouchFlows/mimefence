@@ -143,7 +143,11 @@ content. An empty value disables it.
   `@domain`, `*@domain`, or `*`. The first match wins for a recipient; across
   recipients the most restrictive mode wins. Mode `skip` means do not scan that
   recipient. If all recipients resolve to `skip`, the message is not scanned.
-  Duplicate patterns are rejected.
+  Duplicate patterns are rejected. A rule may also set `block_min_severity`
+  (`medium` or `high`) and `block_rules` to override the global enforce
+  threshold and rule filter for matching recipients. An empty value keeps the
+  global setting. Unknown or duplicate IDs in a rule's `block_rules` log a
+  warning, the same way as the global list.
 - Enforce threshold: `milter.block_min_severity` is `medium` (default, any
   finding blocks) or `high`. `milter.block_rules` limits blocking to the listed
   rule IDs. The status header still reports the true scan status. The decision
@@ -327,6 +331,10 @@ mimefence report --audit-log /var/log/mimefence/audit.jsonl
 # Limit to one time range:
 mimefence report --audit-log /var/log/mimefence/audit.jsonl \
   --since 2026-12-01 --until 2026-12-28
+# Compare it with a second time range:
+mimefence report --audit-log /var/log/mimefence/audit.jsonl \
+  --since 2026-12-22 --until 2026-12-28 \
+  --compare-since 2026-12-15 --compare-until 2026-12-21
 # Simulate proposed enforce settings:
 mimefence report --audit-log /var/log/mimefence/audit.jsonl \
   --block-min-severity high --block-rules PI-001,PI-002
@@ -343,7 +351,10 @@ It reads the given audit log and its rotated siblings in the same directory
 limit the report to events at or after and at or before the given time. Each
 accepts an RFC3339 timestamp or a `YYYY-MM-DD` UTC date; a date covers the
 whole UTC day. `--since` must not be after `--until`. All event counts and
-simulation results use only the events in range. Events with a missing or
+simulation results use only the events in range. `--compare-since` and
+`--compare-until` add a second report under `comparison` for the same audit
+log, using the same validation and block settings. A date covers the whole UTC
+day and `--compare-since` must not be after `--compare-until`. Events with a missing or
 invalid `time` are left out when either flag is set. It prints JSON with
 events, scanned, clean, suspicious, unavailable, malformed line count, the
 number of scanned findings with an empty rule ID (`empty_rule_id_findings`), the

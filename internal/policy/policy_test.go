@@ -237,15 +237,15 @@ func TestResolveRecipientPolicy(t *testing.T) {
 		{Pattern: "*", Mode: ModeShadow},
 	}
 	tests := []struct {
-		name        string
-		recipients  []string
-		rules       []RecipientRule
-		defaultMode string
-		defaultMin  string
+		name         string
+		recipients   []string
+		rules        []RecipientRule
+		defaultMode  string
+		defaultMin   string
 		defaultRules []string
-		wantMode    string
-		wantMin     string
-		wantRules   []string
+		wantMode     string
+		wantMin      string
+		wantRules    []string
 	}{
 		{"no rules", []string{"user@example.com"}, nil, ModeShadow, "medium", nil, ModeShadow, "medium", nil},
 		{"override", []string{"user@example.com"}, rules, ModeShadow, "medium", []string{"PI-002"}, ModeEnforce, "high", []string{"PI-001"}},
