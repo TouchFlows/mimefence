@@ -44,7 +44,9 @@ type reportThreshold struct {
 }
 
 // reportSimulation shows how many audited suspicious messages would be
-// blocked under proposed enforce settings.
+// blocked under proposed enforce settings. The top-level counts use the
+// selected threshold; ThresholdSweep always shows medium and high with the
+// same block rule filter.
 type reportSimulation struct {
 	MinSeverity     string            `json:"min_severity"`
 	BlockRules      []string          `json:"block_rules,omitempty"`
@@ -95,8 +97,8 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	auditLogFlag := fs.String("audit-log", "", "path to the audit log file (JSON lines)")
-	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: minimum finding severity that blocks mail: medium or high")
-	blockRulesFlag := fs.String("block-rules", "", "simulate blocking: comma-separated rule IDs that block mail; empty allows all rules")
+	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: selected minimum finding severity (medium or high); threshold_sweep always covers both")
+	blockRulesFlag := fs.String("block-rules", "", "simulate blocking: comma-separated rule IDs applied to the selected threshold and threshold_sweep; empty allows all rules")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
