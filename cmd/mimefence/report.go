@@ -35,13 +35,25 @@ type scoreRange struct {
 	Max   float64 `json:"max"`
 }
 
+// reportThreshold is one severity threshold in the simulation sweep.
+type reportThreshold struct {
+	MinSeverity     string       `json:"min_severity"`
+	WouldBlock      int          `json:"would_block"`
+	WouldBlockRules []countEntry `json:"would_block_rules,omitempty"`
+	UnknownSeverity int          `json:"unknown_severity,omitempty"`
+}
+
 // reportSimulation shows how many audited suspicious messages would be
-// blocked under proposed enforce settings.
+// blocked under proposed enforce settings. The top-level counts use the
+// selected threshold; ThresholdSweep always shows medium and high with the
+// same block rule filter.
 type reportSimulation struct {
-	MinSeverity     string   `json:"min_severity"`
-	BlockRules      []string `json:"block_rules,omitempty"`
-	WouldBlock      int      `json:"would_block"`
-	UnknownSeverity int      `json:"unknown_severity,omitempty"`
+	MinSeverity     string            `json:"min_severity"`
+	BlockRules      []string          `json:"block_rules,omitempty"`
+	WouldBlock      int               `json:"would_block"`
+	WouldBlockRules []countEntry      `json:"would_block_rules,omitempty"`
+	UnknownSeverity int               `json:"unknown_severity,omitempty"`
+	ThresholdSweep  []reportThreshold `json:"threshold_sweep,omitempty"`
 }
 
 // auditReport summarizes an audit log to show the impact of switching from
@@ -69,14 +81,24 @@ type reportOptions struct {
 	blockRules  []string
 }
 
+// simulationThresholds is the fixed order of the threshold sweep.
+var simulationThresholds = []string{"medium", "high"}
+
+// simulationTally collects simulation counts for one threshold.
+type simulationTally struct {
+	wouldBlock int
+	unknown    int
+	blockRules map[string]int
+}
+
 const maxReportItems = 10
 
 func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	auditLogFlag := fs.String("audit-log", "", "path to the audit log file (JSON lines)")
-	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: minimum finding severity that blocks mail: medium or high")
-	blockRulesFlag := fs.String("block-rules", "", "simulate blocking: comma-separated rule IDs that block mail; empty allows all rules")
+	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: selected minimum finding severity (medium or high); threshold_sweep always covers both")
+	blockRulesFlag := fs.String("block-rules", "", "simulate blocking: comma-separated rule IDs applied to the selected threshold and threshold_sweep; empty allows all rules")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -156,6 +178,8 @@ type auditAccumulator struct {
 	scoreRangesByStatus map[string]map[string]scoreRange
 	recipients          map[string]int
 	simulation          reportSimulation
+	blockRules          map[string]int
+	sweep               map[string]*simulationTally
 }
 
 func newAuditAccumulator(opts reportOptions) *auditAccumulator {
@@ -166,9 +190,14 @@ func newAuditAccumulator(opts reportOptions) *auditAccumulator {
 		scoreRanges:         make(map[string]scoreRange),
 		scoreRangesByStatus: make(map[string]map[string]scoreRange),
 		recipients:          make(map[string]int),
+		blockRules:          make(map[string]int),
+		sweep:               make(map[string]*simulationTally, len(simulationThresholds)),
 	}
 	if opts.simulate {
 		a.simulation = reportSimulation{MinSeverity: opts.minSeverity, BlockRules: opts.blockRules}
+		for _, min := range simulationThresholds {
+			a.sweep[min] = &simulationTally{blockRules: make(map[string]int)}
+		}
 	}
 	return a
 }
@@ -218,12 +247,30 @@ func (a *auditAccumulator) add(r io.Reader) error {
 				}
 			}
 			if a.opts.simulate {
-				blocked, unknown := wouldBlock(e, a.opts)
+				blocked, unknown, blockRules := wouldBlock(e, a.opts)
 				if blocked {
 					a.simulation.WouldBlock++
+					for _, id := range blockRules {
+						a.blockRules[id]++
+					}
 				}
 				if unknown {
 					a.simulation.UnknownSeverity++
+				}
+				for _, min := range simulationThresholds {
+					tally := a.sweep[min]
+					opts := a.opts
+					opts.minSeverity = min
+					blocked, unknown, blockRules := wouldBlock(e, opts)
+					if blocked {
+						tally.wouldBlock++
+						for _, id := range blockRules {
+							tally.blockRules[id]++
+						}
+					}
+					if unknown {
+						tally.unknown++
+					}
 				}
 			}
 		case string(verdict.StatusUnavailable):
@@ -253,6 +300,16 @@ func (a *auditAccumulator) report() auditReport {
 	}
 	if a.opts.simulate {
 		sim := a.simulation
+		sim.WouldBlockRules = topCounts(a.blockRules)
+		for _, min := range simulationThresholds {
+			tally := a.sweep[min]
+			sim.ThresholdSweep = append(sim.ThresholdSweep, reportThreshold{
+				MinSeverity:     min,
+				WouldBlock:      tally.wouldBlock,
+				WouldBlockRules: topCounts(tally.blockRules),
+				UnknownSeverity: tally.unknown,
+			})
+		}
 		report.Simulation = &sim
 	}
 	return report
@@ -368,53 +425,70 @@ func (g *gzipReadCloser) Close() error {
 }
 
 // wouldBlock reports whether an audit event would be rejected under the
-// proposed enforce settings. Events with finding_details use the same
-// per-finding block check as the Milter. Legacy events without finding_details
-// fall back to max_severity and rules; lines without max_severity count as
-// medium for a medium threshold and as unknown for a high threshold instead.
-func wouldBlock(e telemetry.AuditEvent, opts reportOptions) (blocked bool, unknown bool) {
+// proposed enforce settings, and which rule IDs drive the block. Events with
+// finding_details use the same per-finding block check as the Milter; findings
+// with an empty rule ID can block but add no rule ID. Legacy
+// events without finding_details fall back to max_severity and rules; lines
+// without max_severity count as medium for a medium threshold and as unknown
+// for a high threshold instead.
+func wouldBlock(e telemetry.AuditEvent, opts reportOptions) (blocked bool, unknown bool, blockRules []string) {
 	if len(e.FindingDetails) > 0 {
 		findings := make([]verdict.Finding, 0, len(e.FindingDetails))
 		for _, f := range e.FindingDetails {
 			findings = append(findings, verdict.Finding{RuleID: f.RuleID, Severity: verdict.Severity(f.Severity)})
 		}
-		return policy.ShouldBlock(findings, opts.minSeverity, opts.blockRules), false
+		// Match ShouldBlock so mail with an empty rule ID still counts as
+		// blocked; BlockingRuleIDs lists only the named rules that drive it.
+		return policy.ShouldBlock(findings, opts.minSeverity, opts.blockRules), false,
+			policy.BlockingRuleIDs(findings, opts.minSeverity, opts.blockRules)
 	}
+	ids := splitRules(e.Rules)
 	if len(opts.blockRules) > 0 {
-		found := false
-		for _, id := range strings.Split(e.Rules, ",") {
-			id = strings.TrimSpace(id)
-			for _, want := range opts.blockRules {
-				if id == want {
-					found = true
-					break
-				}
-			}
-			if found {
-				break
+		allowed := make(map[string]bool, len(opts.blockRules))
+		for _, want := range opts.blockRules {
+			allowed[want] = true
+		}
+		matched := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if allowed[id] {
+				matched = append(matched, id)
 			}
 		}
-		if !found {
-			return false, false
+		if len(matched) == 0 {
+			return false, false, nil
 		}
+		ids = matched
 	}
 	sev := strings.ToLower(strings.TrimSpace(e.MaxSeverity))
 	switch sev {
 	case "high":
-		return true, false
+		return true, false, uniqueStrings(ids)
 	case "medium":
 		if opts.minSeverity == "high" {
-			return false, false
+			return false, false, nil
 		}
-		return true, false
+		return true, false, uniqueStrings(ids)
 	case "":
 		if opts.minSeverity == "high" {
-			return false, true
+			return false, true, nil
 		}
-		return true, false
+		return true, false, uniqueStrings(ids)
 	default:
-		return false, true
+		return false, true, nil
 	}
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 func addScoreRanges(dst map[string]scoreRange, scores map[string]float64) {

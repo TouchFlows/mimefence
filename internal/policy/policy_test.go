@@ -264,6 +264,43 @@ func TestValidUnavailableAction(t *testing.T) {
 	}
 }
 
+func TestBlockingRuleIDs(t *testing.T) {
+	findings := []verdict.Finding{
+		{RuleID: "", Severity: verdict.SeverityMedium},
+		{RuleID: "PI-001", Severity: verdict.SeverityMedium},
+		{RuleID: "CLF-001", Severity: verdict.SeverityHigh},
+		{RuleID: "PI-001", Severity: verdict.SeverityHigh},
+		{RuleID: "LOW-001", Severity: "low"},
+	}
+	tests := []struct {
+		name  string
+		min   string
+		rules []string
+		want  string
+	}{
+		{"medium default", "", nil, "PI-001,CLF-001"},
+		{"high threshold", "high", nil, "CLF-001,PI-001"},
+		{"listed rules", "medium", []string{"PI-001"}, "PI-001"},
+		{"no matching rule", "medium", []string{"OTHER"}, ""},
+		{"high with listed rule", "high", []string{"PI-001"}, "PI-001"},
+		{"empty rule ID skipped", "medium", nil, "PI-001,CLF-001"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := strings.Join(BlockingRuleIDs(findings, tc.min, tc.rules), ",")
+			if got != tc.want {
+				t.Fatalf("BlockingRuleIDs = %q, want %q", got, tc.want)
+			}
+			if blocked := ShouldBlock(findings, tc.min, tc.rules); blocked != (tc.want != "") {
+				t.Fatalf("ShouldBlock = %v, want %v", blocked, tc.want != "")
+			}
+			if tc.name == "empty rule ID skipped" && !ShouldBlock([]verdict.Finding{{Severity: verdict.SeverityMedium}}, tc.min, tc.rules) {
+				t.Fatal("empty rule ID must still block when no rule filter is set")
+			}
+		})
+	}
+}
+
 func TestShouldBlock(t *testing.T) {
 	medium := []verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityMedium}}
 	high := []verdict.Finding{{RuleID: "PI-002", Severity: verdict.SeverityHigh}}
@@ -281,6 +318,8 @@ func TestShouldBlock(t *testing.T) {
 		{"listed rule blocks", medium, "medium", []string{"PI-001"}, true},
 		{"unlisted rule does not block", medium, "medium", []string{"CLF-001"}, false},
 		{"unknown severity does not block", []verdict.Finding{{RuleID: "X", Severity: "low"}}, "medium", nil, false},
+		{"empty rule ID blocks without filter", []verdict.Finding{{Severity: verdict.SeverityMedium}}, "medium", nil, true},
+		{"empty rule ID does not block with filter", []verdict.Finding{{Severity: verdict.SeverityMedium}}, "medium", []string{"PI-001"}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

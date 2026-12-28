@@ -301,12 +301,22 @@ rules and recipients behind suspicious mail, full rule counts over scanned
 mail, and the count, min and max of each recorded raw classifier score (for
 example `attack` and `harmful`), both overall and split by scan status
 (`clean`, `suspicious`) in `score_ranges_by_status`. With
-`--block-min-severity` or `--block-rules` it adds a `simulation` object with
-`would_block` under the proposed settings. The simulation applies the block
-threshold and block rule list to each recorded finding, the same way the
-Milter does. For older audit lines without `finding_details`, it falls back to
-`max_severity`: lines without it count as medium for a medium threshold and
-as `unknown_severity` for a high threshold. It never contains message content.
+`--block-min-severity` or `--block-rules`, it adds a `simulation` object. Its
+top-level fields use the selected threshold: `min_severity` (`medium` by
+default, or the `--block-min-severity` value), `would_block`,
+`would_block_rules` and, when nonzero, `unknown_severity`. `block_rules` lists
+the rule filter when set. `threshold_sweep` always lists both `medium` and
+`high` with the same `block_rules` filter, in that order. Each entry has
+`min_severity`, `would_block`, `would_block_rules` and, when nonzero,
+`unknown_severity`. The top-level counts and rules equal the sweep entry for
+the selected threshold.
+
+The simulation applies the block threshold and block rule list to each
+recorded finding, the same way the Milter does. A finding with an empty rule ID
+can still count in `would_block`, but adds no entry to `would_block_rules`. For
+older audit lines without `finding_details`, it falls back to `max_severity`:
+lines without it count as medium for a medium threshold and as
+`unknown_severity` for a high threshold. It never contains message content.
 
 ## Sieve example (quarantine mode)
 

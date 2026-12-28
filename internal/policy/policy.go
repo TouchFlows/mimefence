@@ -207,8 +207,40 @@ func severityRank(s string) int {
 
 // ShouldBlock reports whether findings meet the block threshold. minSeverity
 // is "medium" (the default, so any finding blocks) or "high". When blockRules
-// is not empty, only findings whose rule ID is listed can block.
+// is not empty, only findings whose rule ID is listed can block. A finding
+// with an empty rule ID still blocks when blockRules is empty.
 func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []string) bool {
+	min, allowed := blockSettings(minSeverity, blockRules)
+	for _, f := range findings {
+		if blocksFinding(f, min, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
+// BlockingRuleIDs returns the deduplicated rule IDs of the findings that meet
+// the block threshold and block rule list, in finding order. It uses the same
+// checks as ShouldBlock, but skips findings with an empty rule ID because they
+// have no rule ID to report.
+func BlockingRuleIDs(findings []verdict.Finding, minSeverity string, blockRules []string) []string {
+	min, allowed := blockSettings(minSeverity, blockRules)
+	var ids []string
+	seen := make(map[string]bool)
+	for _, f := range findings {
+		if !blocksFinding(f, min, allowed) {
+			continue
+		}
+		if f.RuleID == "" || seen[f.RuleID] {
+			continue
+		}
+		seen[f.RuleID] = true
+		ids = append(ids, f.RuleID)
+	}
+	return ids
+}
+
+func blockSettings(minSeverity string, blockRules []string) (int, map[string]bool) {
 	min := severityRank(minSeverity)
 	if min == 0 {
 		min = severityRank(string(verdict.SeverityMedium))
@@ -222,16 +254,17 @@ func ShouldBlock(findings []verdict.Finding, minSeverity string, blockRules []st
 			}
 		}
 	}
-	for _, f := range findings {
-		if severityRank(string(f.Severity)) < min {
-			continue
-		}
-		if allowed != nil && !allowed[f.RuleID] {
-			continue
-		}
-		return true
+	return min, allowed
+}
+
+func blocksFinding(f verdict.Finding, min int, allowed map[string]bool) bool {
+	if severityRank(string(f.Severity)) < min {
+		return false
 	}
-	return false
+	if allowed != nil && !allowed[f.RuleID] {
+		return false
+	}
+	return true
 }
 
 // MaxSeverity returns the highest finding severity: "high" when any finding
