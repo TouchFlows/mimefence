@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"net"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -67,4 +68,49 @@ func TestMetricsHandler(t *testing.T) {
 	if !strings.Contains(string(body), "mimefence_milter_scans_total 0") {
 		t.Fatalf("body = %q", string(body))
 	}
+}
+
+func TestMetricsServerApplyMovesAndKeepsOldOnFailure(t *testing.T) {
+	srv, err := milter.New(milter.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := newMetricsServer(srv, nil)
+	t.Cleanup(ms.Close)
+	addrA := freeTCPAddr(t)
+	addrB := freeTCPAddr(t)
+	if err := ms.Apply(addrA); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := fetchMetrics(addrA); err != nil || !strings.Contains(body, "mimefence_milter_scans_total") {
+		t.Fatalf("metrics on %s: body %q, err %v", addrA, body, err)
+	}
+	if err := ms.Apply(addrB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetchMetrics(addrB); err != nil {
+		t.Fatalf("metrics on %s after move: %v", addrB, err)
+	}
+	waitFor(t, "old metrics listener to stop", func() bool {
+		_, err := fetchMetrics(addrA)
+		return err != nil
+	})
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	if err := ms.Apply(busy.Addr().String()); err == nil {
+		t.Fatal("Apply accepted a busy address")
+	}
+	if _, err := fetchMetrics(addrB); err != nil {
+		t.Fatalf("metrics on %s after failed move: %v", addrB, err)
+	}
+	if err := ms.Apply(""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "metrics listener to stop", func() bool {
+		_, err := fetchMetrics(addrB)
+		return err != nil
+	})
 }

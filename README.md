@@ -114,11 +114,13 @@ duration. It never logs message content. An empty value disables it.
   blocks, and `quarantine` for suspicious mail in quarantine mode.
 - Audit log privacy and rotation: `milter.audit_redact_recipients` hides local
   parts (for example `u***@example.org`). Send `SIGHUP` to reopen the audit log
-  after rotation and to reload mode, recipient policy, thresholds, timeouts and
-  limits from the config file. CLI flags still win over the reloaded file.
+  after rotation and to reload mode, recipient policy, thresholds, timeouts,
+  limits, audit log path, recipient redaction and metrics address from the
+  config file. CLI flags still win over the reloaded file.
 - Metrics: `--metrics-addr 127.0.0.1:9090` serves Prometheus text at `/metrics`
   with the scan counters and a scan-duration histogram. Leave it empty to
-  disable the listener.
+  disable the listener. `SIGHUP` moves the listener when the configured address
+  changes; if the new address cannot be opened, the old listener keeps serving.
 - Startup readiness: `mimefence-milter.service` uses `Type=notify`, and the
   Milter sends `READY=1` after the socket is listening, so Postfix waits for
   the socket.

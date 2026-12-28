@@ -4,11 +4,79 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/TouchFlows/mimefence/internal/adapter/milter"
 )
+
+// metricsServer owns the optional metrics HTTP listener. SIGHUP can move it to
+// another address without replacing the Milter server or its counters.
+type metricsServer struct {
+	mu   sync.Mutex
+	srv  *milter.Server
+	logf func(format string, args ...any)
+	addr string
+	http *http.Server
+}
+
+func newMetricsServer(srv *milter.Server, logf func(format string, args ...any)) *metricsServer {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	return &metricsServer{srv: srv, logf: logf}
+}
+
+// Apply serves metrics on addr. An empty addr disables the listener. When addr
+// changes, the new listener starts before the old one is closed; if the new
+// address cannot be opened, the old listener keeps serving.
+func (m *metricsServer) Apply(addr string) error {
+	addr = strings.TrimSpace(addr)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if addr == m.addr {
+		return nil
+	}
+	if addr == "" {
+		if m.http != nil {
+			_ = m.http.Close()
+			m.http = nil
+		}
+		m.addr = ""
+		return nil
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	hs := &http.Server{Handler: newMetricsHandler(m.srv)}
+	old := m.http
+	m.http = hs
+	m.addr = addr
+	go func() {
+		if err := hs.Serve(ln); err != nil && err != http.ErrServerClosed {
+			m.logf("metrics server: %v", err)
+		}
+	}()
+	if old != nil {
+		_ = old.Close()
+	}
+	return nil
+}
+
+// Close stops the current metrics listener.
+func (m *metricsServer) Close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.http != nil {
+		_ = m.http.Close()
+		m.http = nil
+	}
+	m.addr = ""
+}
 
 // newMetricsHandler serves the Milter counters and scan-duration histogram in
 // the Prometheus text format at /metrics.
