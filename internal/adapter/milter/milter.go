@@ -447,11 +447,18 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 }
 
+var (
+	errIdleTimeout = errors.New("idle timeout")
+	errReadTimeout = errors.New("read timeout")
+)
+
 func isNormalClose(err error) bool {
 	return errors.Is(err, io.EOF) ||
 		errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.EPIPE)
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, errIdleTimeout) ||
+		errors.Is(err, errReadTimeout)
 }
 
 type header struct {
@@ -570,7 +577,7 @@ func (s *session) readPacket() (byte, []byte, error) {
 	}
 	if _, err := io.ReadFull(s.r, hdr[:1]); err != nil {
 		if isTimeout(err) {
-			return 0, nil, fmt.Errorf("idle timeout after %s", rt.idleTimeout)
+			return 0, nil, fmt.Errorf("%w after %s", errIdleTimeout, rt.idleTimeout)
 		}
 		return 0, nil, err
 	}
@@ -579,7 +586,7 @@ func (s *session) readPacket() (byte, []byte, error) {
 	}
 	if _, err := io.ReadFull(s.r, hdr[1:]); err != nil {
 		if isTimeout(err) {
-			return 0, nil, fmt.Errorf("read timeout after %s", rt.readTimeout)
+			return 0, nil, fmt.Errorf("%w after %s", errReadTimeout, rt.readTimeout)
 		}
 		return 0, nil, err
 	}
@@ -590,7 +597,7 @@ func (s *session) readPacket() (byte, []byte, error) {
 	buf := make([]byte, n)
 	if _, err := io.ReadFull(s.r, buf); err != nil {
 		if isTimeout(err) {
-			return 0, nil, fmt.Errorf("read timeout after %s", rt.readTimeout)
+			return 0, nil, fmt.Errorf("%w after %s", errReadTimeout, rt.readTimeout)
 		}
 		return 0, nil, err
 	}

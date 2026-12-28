@@ -1,6 +1,8 @@
 package milter
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +103,75 @@ func TestReadTimeoutAllowsIdleGapBetweenPackets(t *testing.T) {
 	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
 	if got := addedMap(responses)[policy.HeaderStatusName]; got != "clean" {
 		t.Fatalf("status after idle gap = %q, want clean", got)
+	}
+}
+
+func TestTimeoutClosesDoNotLogConnectionError(t *testing.T) {
+	cases := []struct {
+		name    string
+		cfg     Config
+		payload []byte
+	}{
+		{
+			name: "idle timeout",
+			cfg:  Config{IdleTimeout: 100 * time.Millisecond, ReadTimeout: 5 * time.Second},
+		},
+		{
+			name:    "read timeout",
+			cfg:     Config{IdleTimeout: 5 * time.Second, ReadTimeout: 100 * time.Millisecond},
+			payload: []byte{0, 0},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := closeStalledConnection(t, tc.cfg, tc.payload)
+			if len(logs) != 0 {
+				t.Fatalf("timeout close logged: %v", logs)
+			}
+		})
+	}
+
+	t.Run("protocol error still logs", func(t *testing.T) {
+		logs := closeStalledConnection(t, Config{IdleTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second}, []byte{0, 0, 0, 0})
+		if len(logs) == 0 {
+			t.Fatal("protocol error did not log a connection error")
+		}
+		if !strings.Contains(logs[0], "milter connection error") {
+			t.Fatalf("protocol error log = %q", logs[0])
+		}
+	})
+}
+
+// closeStalledConnection starts a server with one connection slot, holds the
+// connection with an optional payload until the server closes it, and returns
+// the connection error logs emitted before the slot was freed.
+func closeStalledConnection(t *testing.T, cfg Config, payload []byte) []string {
+	t.Helper()
+	cfg.MaxConnections = 1
+	logCh := make(chan string, 16)
+	cfg.Logf = func(format string, args ...any) {
+		if strings.Contains(format, "milter connection error") {
+			logCh <- fmt.Sprintf(format, args...)
+		}
+	}
+	sock := startTestServer(t, cfg)
+	c := newTestClient(t, sock)
+	if payload != nil {
+		if _, err := c.conn.Write(payload); err != nil {
+			t.Fatalf("write stalled packet: %v", err)
+		}
+	}
+	c2 := dialUntilSlotFrees(t, sock, 3*time.Second)
+	defer c2.conn.Close()
+
+	var logs []string
+	for {
+		select {
+		case line := <-logCh:
+			logs = append(logs, line)
+		default:
+			return logs
+		}
 	}
 }
 
