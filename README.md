@@ -102,9 +102,9 @@ matching `milter` fields. Defaults are
 `continue` for unavailable scans. `--mode` accepts `shadow`, `enforce` or
 `quarantine`. The classifier flags match `mimefence scan`.
 `--audit-log` (or `milter.audit_log`) writes one JSON line per handled
-message with queue ID, recipients, mode, status, findings, decision,
-classifier scores and duration. It never logs message content. An empty value
-disables it.
+message with queue ID, recipients, mode, status, findings, rule IDs and
+severities, decision, classifier scores and duration. It never logs message
+content. An empty value disables it.
 - Per-recipient policy: `milter.recipient_policies` is an ordered JSON array of
   `{ "match": "...", "mode": "..." }` rules. `match` can be an exact address,
   `@domain`, `*@domain`, or `*`. The first match wins for a recipient; across
@@ -284,9 +284,11 @@ line count, the top rules and recipients behind suspicious mail, full rule
 counts over scanned mail, and the count, min and max of each recorded raw
 classifier score (for example `attack` and `harmful`). With
 `--block-min-severity` or `--block-rules` it adds a `simulation` object with
-`would_block` under the proposed settings. Audit lines without `max_severity`
-(the older format) count as medium for a medium threshold and as
-`unknown_severity` for a high threshold. It never contains message content.
+`would_block` under the proposed settings. The simulation applies the block
+threshold and block rule list to each recorded finding, the same way the
+Milter does. For older audit lines without `finding_details`, it falls back to
+`max_severity`: lines without it count as medium for a medium threshold and
+as `unknown_severity` for a high threshold. It never contains message content.
 
 ## Sieve example (quarantine mode)
 

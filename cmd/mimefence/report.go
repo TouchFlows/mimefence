@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/TouchFlows/mimefence/internal/policy"
 	"github.com/TouchFlows/mimefence/internal/telemetry"
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
@@ -223,9 +224,18 @@ func summarizeAuditLogWithOptions(r io.Reader, opts reportOptions) (auditReport,
 }
 
 // wouldBlock reports whether an audit event would be rejected under the
-// proposed enforce settings. Legacy events without max_severity count as
-// medium; for a high threshold they are unknown instead.
+// proposed enforce settings. Events with finding_details use the same
+// per-finding block check as the Milter. Legacy events without finding_details
+// fall back to max_severity and rules; lines without max_severity count as
+// medium for a medium threshold and as unknown for a high threshold instead.
 func wouldBlock(e telemetry.AuditEvent, opts reportOptions) (blocked bool, unknown bool) {
+	if len(e.FindingDetails) > 0 {
+		findings := make([]verdict.Finding, 0, len(e.FindingDetails))
+		for _, f := range e.FindingDetails {
+			findings = append(findings, verdict.Finding{RuleID: f.RuleID, Severity: verdict.Severity(f.Severity)})
+		}
+		return policy.ShouldBlock(findings, opts.minSeverity, opts.blockRules), false
+	}
 	if len(opts.blockRules) > 0 {
 		found := false
 		for _, id := range strings.Split(e.Rules, ",") {

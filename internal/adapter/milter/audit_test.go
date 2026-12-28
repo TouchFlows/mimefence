@@ -240,6 +240,53 @@ func TestAuditLogEnforceBelowThresholdContinues(t *testing.T) {
 	}
 }
 
+func TestAuditLogMixedSeverityBlockRules(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode:             policy.ModeEnforce,
+		BlockMinSeverity: string(verdict.SeverityHigh),
+		BlockRules:       []string{"CLF-001"},
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{
+				{RuleID: "PI-001", Severity: verdict.SeverityHigh},
+				{RuleID: "CLF-001", Severity: verdict.SeverityMedium},
+			})
+		},
+	})
+	c := newTestClient(t, sock)
+	responses := c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("last response = %v, want continue", responses[len(responses)-1].cmd)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("audit events = %d, want 1", len(events))
+	}
+	e := events[0]
+	if e.Decision != policy.DecisionContinue {
+		t.Fatalf("decision = %q, want continue", e.Decision)
+	}
+	want := []telemetry.AuditFinding{
+		{RuleID: "PI-001", Severity: string(verdict.SeverityHigh)},
+		{RuleID: "CLF-001", Severity: string(verdict.SeverityMedium)},
+	}
+	if len(e.FindingDetails) != len(want) {
+		t.Fatalf("finding details = %+v, want %+v", e.FindingDetails, want)
+	}
+	for i := range want {
+		if e.FindingDetails[i] != want[i] {
+			t.Fatalf("finding details = %+v, want %+v", e.FindingDetails, want)
+		}
+	}
+}
+
 func TestAuditLogSkipRecipient(t *testing.T) {
 	var mu sync.Mutex
 	var events []telemetry.AuditEvent

@@ -840,6 +840,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		event.Findings = len(v.Findings)
 		event.Rules = policy.RuleList(v.Findings)
 		event.MaxSeverity = policy.MaxSeverity(v.Findings)
+		event.FindingDetails = auditFindingDetails(v.Findings)
 		if v.Classifier != nil && len(v.Classifier.Scores) > 0 {
 			event.Scores = make(map[string]float64, len(v.Classifier.Scores))
 			for name, score := range v.Classifier.Scores {
@@ -857,6 +858,26 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	s.resetMessage()
 	s.clearMessageMacros()
 	return nil
+}
+
+// auditFindingDetails returns the unique rule ID and severity pairs for an
+// audit event. The report simulation uses them to apply the per-finding block
+// check that the Milter uses.
+func auditFindingDetails(findings []verdict.Finding) []telemetry.AuditFinding {
+	if len(findings) == 0 {
+		return nil
+	}
+	seen := make(map[telemetry.AuditFinding]bool, len(findings))
+	out := make([]telemetry.AuditFinding, 0, len(findings))
+	for _, f := range findings {
+		d := telemetry.AuditFinding{RuleID: f.RuleID, Severity: string(f.Severity)}
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return out
 }
 
 // dkimCoveredReservedHeaders returns the reserved header names that a
