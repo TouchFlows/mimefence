@@ -1,11 +1,10 @@
 // Package milter implements a Postfix before-queue Milter adapter for
 // MIMEFence. It depends on the inspection core and never the reverse.
 //
-// The adapter handles external inbound mail only. In shadow mode it adds
-// informational X-MIMEFence-* headers. In enforce mode it rejects suspicious
-// mail that meets the block threshold. In quarantine mode it keeps delivery
-// and tags suspicious mail for a Sieve rule. A scanner error, timeout or
-// protocol failure never rejects or defers a message.
+// The adapter is external-inbound only and shadow mode only: it adds
+// informational X-MIMEFence-* headers to scanned messages and always lets
+// delivery continue. A scanner error, timeout or protocol failure never
+// rejects or defers a message.
 package milter
 
 import (
@@ -66,13 +65,10 @@ const (
 	maxPacketSize      = 1 << 20
 	maxReservedHeaders = 64
 	maxReservedNames   = 16
+	// bodySpillThreshold is the buffered body size after which the body is
+	// moved to a temp file instead of staying in memory.
+	bodySpillThreshold = 1 << 20
 )
-
-// scanDurationBucketsMs are the upper bounds of the scan-duration histogram
-// in milliseconds. The last bucket is always +Inf.
-var scanDurationBucketsMs = []float64{10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000}
-
-const scanDurationBucketCount = 11 // len(scanDurationBucketsMs) + 1
 
 // ScanFunc inspects one raw RFC 822 message. It returns a verdict; an error
 // or panic in the function is handled as unavailable by the adapter.
@@ -160,6 +156,12 @@ func (s *Server) Update(cfg Config) error {
 	return nil
 }
 
+// scanDurationBucketsMs are the upper bounds of the scan-duration histogram
+// in milliseconds. The last bucket is always +Inf.
+var scanDurationBucketsMs = []float64{10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000}
+
+const scanDurationBucketCount = 11 // len(scanDurationBucketsMs) + 1
+
 // metrics holds atomic counters for server observations.
 type metrics struct {
 	scans           uint64
@@ -198,6 +200,10 @@ func (s *Server) recordDuration(d time.Duration) {
 	if ms < 0 {
 		ms = 0
 	}
+	s.srvBucketsAdd(ms)
+}
+
+func (s *Server) srvBucketsAdd(ms int64) {
 	idx := 0
 	for idx < len(scanDurationBucketsMs) && float64(ms) > scanDurationBucketsMs[idx] {
 		idx++
@@ -411,6 +417,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		macros:   make(map[string]string),
 		reserved: make(map[string]reservedHeader),
 	}
+	defer sess.closeBodyFile()
 	if err := sess.run(ctx); err != nil && !isNormalClose(err) {
 		s.cfg.Logf("milter connection error: %v", err)
 	}
@@ -449,6 +456,8 @@ type session struct {
 	reservedTracked  int
 	reservedOverflow bool
 	body             bytes.Buffer
+	bodyFile         *os.File
+	bodyFilePath     string
 	buffered         int
 	tooLarge         bool
 }
@@ -501,10 +510,11 @@ func (s *session) run(ctx context.Context) error {
 		case cmdBody:
 			if !s.tooLarge {
 				if s.addBytes(len(data)) {
-					s.body.Write(data)
+					s.writeBody(data)
 				} else {
 					s.headers = nil
 					s.body.Reset()
+					s.closeBodyFile()
 				}
 			}
 			if err := s.respondContinue(); err != nil {
@@ -801,6 +811,52 @@ func (s *session) writeAddHeader(name, value string) error {
 	return s.writePacket(respAddHeader, payload)
 }
 
+func (s *session) writeBody(data []byte) {
+	if s.bodyFile == nil && s.body.Len()+len(data) <= bodySpillThreshold {
+		s.body.Write(data)
+		return
+	}
+	if s.bodyFile == nil {
+		f, err := os.CreateTemp("", "mimefence-body-*")
+		if err != nil {
+			s.server.cfg.Logf("create body spill file: %v", err)
+			s.tooLarge = true
+			s.body.Reset()
+			return
+		}
+		s.bodyFile = f
+		s.bodyFilePath = f.Name()
+		if s.body.Len() > 0 {
+			if _, err := f.Write(s.body.Bytes()); err != nil {
+				s.spillFailed(err)
+				return
+			}
+			s.body.Reset()
+		}
+	}
+	if _, err := s.bodyFile.Write(data); err != nil {
+		s.spillFailed(err)
+	}
+}
+
+func (s *session) spillFailed(err error) {
+	s.server.cfg.Logf("write body spill file: %v", err)
+	s.tooLarge = true
+	s.closeBodyFile()
+	s.body.Reset()
+}
+
+func (s *session) closeBodyFile() {
+	if s.bodyFile == nil {
+		return
+	}
+	name := s.bodyFilePath
+	_ = s.bodyFile.Close()
+	s.bodyFile = nil
+	s.bodyFilePath = ""
+	_ = os.Remove(name)
+}
+
 func (s *session) rawMessage() []byte {
 	var b bytes.Buffer
 	for _, h := range s.headers {
@@ -810,6 +866,17 @@ func (s *session) rawMessage() []byte {
 		b.WriteString("\r\n")
 	}
 	b.WriteString("\r\n")
+	if s.bodyFile != nil {
+		if _, err := s.bodyFile.Seek(0, io.SeekStart); err != nil {
+			s.server.cfg.Logf("read body spill file: %v", err)
+			return nil
+		}
+		if _, err := io.Copy(&b, s.bodyFile); err != nil {
+			s.server.cfg.Logf("read body spill file: %v", err)
+			return nil
+		}
+		return b.Bytes()
+	}
 	b.Write(s.body.Bytes())
 	return b.Bytes()
 }
@@ -819,7 +886,8 @@ func (s *session) resetMessage() {
 	s.reserved = make(map[string]reservedHeader)
 	s.reservedTracked = 0
 	s.reservedOverflow = false
-	s.body = bytes.Buffer{}
+	s.body.Reset()
+	s.closeBodyFile()
 	s.buffered = 0
 	s.tooLarge = false
 	s.recipients = nil
