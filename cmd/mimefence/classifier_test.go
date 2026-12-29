@@ -209,3 +209,37 @@ func TestReloadClassifierKeepsOldOnBuildError(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 }
+
+func TestClassifierThresholdsStayActiveAfterFailedReload(t *testing.T) {
+	oldCl := &testProbeClassifier{name: "old"}
+	oldThresholds := map[string]float64{classifier.OutputAttack: 4.0}
+	scans := newReloadableScanner(func(context.Context, []byte) verdict.Verdict {
+		return verdict.New(nil)
+	}, newClassifierGeneration(oldCl, nil, "old.onnx"))
+	defer func() { _ = scans.Close() }()
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	scanF := addScanFlags(fs)
+
+	bad := config.Default()
+	bad.Classifier.Backend = "bogus"
+	bad.Classifier.Thresholds = map[string]float64{classifier.OutputAttack: 9.0}
+	newCl, swapped, err := reloadClassifier(scans, bad, fs, scanF)
+	if err == nil || swapped || newCl != nil {
+		t.Fatalf("bad reload = (%v, %v, %v), want error and no swap", newCl, swapped, err)
+	}
+	activeCl, activeThresholds := classifierAfterReload(oldCl, oldThresholds, newCl, swapped, bad.Classifier.Thresholds)
+	if activeCl != oldCl || activeThresholds[classifier.OutputAttack] != 4.0 {
+		t.Fatalf("failed reload changed active state: cl=%v thresholds=%v", activeCl, activeThresholds)
+	}
+
+	good := config.Default()
+	good.Classifier.Thresholds = map[string]float64{classifier.OutputAttack: 6.0}
+	newCl, swapped, err = reloadClassifier(scans, good, fs, scanF)
+	if err != nil || !swapped {
+		t.Fatalf("good reload = (%v, %v, %v), want swap", newCl, swapped, err)
+	}
+	activeCl, activeThresholds = classifierAfterReload(activeCl, activeThresholds, newCl, swapped, good.Classifier.Thresholds)
+	if activeCl != nil || activeThresholds[classifier.OutputAttack] != 6.0 {
+		t.Fatalf("successful reload did not apply new state: cl=%v thresholds=%v", activeCl, activeThresholds)
+	}
+}

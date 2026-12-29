@@ -104,6 +104,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	opts := resolved.opts
 	activeClassifier := resolved.classifier
+	activeThresholds := opts.Thresholds
 	gen := newClassifierGeneration(activeClassifier, resolved.closer, resolved.model)
 	scans := newReloadableScanner(milter.Scanner(opts), gen)
 	defer func() { _ = scans.Close() }()
@@ -221,7 +222,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 
 	shadows := &reloadableShadow{}
 	trapMetrics := trap.NewMetrics()
-	initialShadow, err := newTrapShadow(cfg, activeClassifier, cfg.Classifier.Thresholds, trapMetrics, audit.Log)
+	initialShadow, err := newTrapShadow(cfg, activeClassifier, activeThresholds, trapMetrics, audit.Log)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: trap: %v\n", err)
 		return 2
@@ -365,10 +366,8 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		} else {
 			logger.Printf("reloaded classifier from %s", *scanF.configPath)
 		}
-		if classifierSwapped {
-			activeClassifier = newCl
-		}
-		if swapped, err := reloadTrapShadow(shadows, fresh, activeClassifier, fresh.Classifier.Thresholds, trapMetrics, audit.Log); err != nil {
+		activeClassifier, activeThresholds = classifierAfterReload(activeClassifier, activeThresholds, newCl, classifierSwapped, fresh.Classifier.Thresholds)
+		if swapped, err := reloadTrapShadow(shadows, fresh, activeClassifier, activeThresholds, trapMetrics, audit.Log); err != nil {
 			if swapped {
 				logger.Printf("reload trap: close old shadow worker: %v", err)
 			} else {

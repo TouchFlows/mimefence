@@ -97,7 +97,7 @@ func NewShadow(cfg ShadowConfig) *Shadow {
 
 // Enqueue copies an eligible message into the bounded queue. It is safe to
 // call after the Milter has already sent its response. A full queue drops the
-// job and records queue_full.
+// job and records queue_full without copying the raw message.
 func (s *Shadow) Enqueue(queueID string, raw []byte, base verdict.Verdict) {
 	if s == nil {
 		return
@@ -105,47 +105,50 @@ func (s *Shadow) Enqueue(queueID string, raw []byte, base verdict.Verdict) {
 	if _, ok := InBand(base, s.cfg.Options); !ok {
 		return
 	}
-	scores := make(map[string]float64, len(base.Classifier.Scores))
-	for name, score := range base.Classifier.Scores {
-		scores[name] = score
-	}
 	origin, ok := base.Classifier.Origin.(originClassifier)
 	if !ok || !origin.Acquire() {
 		// Missing, unknown or retired classifier generation: drop the job
 		// rather than compare base scores with probes from another generation.
 		return
 	}
+	backend := origin.Name()
+	model := origin.Model()
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		origin.Release()
+		return
+	}
+	if len(s.jobs) >= cap(s.jobs) {
+		s.mu.Unlock()
+		origin.Release()
+		s.cfg.Metrics.Record(Result{Status: StatusQueueFull}, 0)
+		s.log(telemetry.AuditTrap{
+			Mode:    ModeShadow,
+			Status:  StatusQueueFull,
+			Backend: backend,
+			Model:   model,
+		}, queueID)
+		return
+	}
+	scores := make(map[string]float64, len(base.Classifier.Scores))
+	for name, score := range base.Classifier.Scores {
+		scores[name] = score
+	}
 	job := shadowJob{
 		queueID:    queueID,
 		raw:        append([]byte(nil), raw...),
 		baseScores: scores,
 		classifier: origin,
-		backend:    origin.Name(),
-		model:      origin.Model(),
+		backend:    backend,
+		model:      model,
 		release:    origin.Release,
 	}
-
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		job.releaseRef()
-		return
-	}
-	select {
-	case s.jobs <- job:
-		s.mu.Unlock()
-		return
-	default:
-		s.mu.Unlock()
-		job.releaseRef()
-		s.cfg.Metrics.Record(Result{Status: StatusQueueFull}, 0)
-		s.log(telemetry.AuditTrap{
-			Mode:    ModeShadow,
-			Status:  StatusQueueFull,
-			Backend: job.backend,
-			Model:   job.model,
-		}, queueID)
-	}
+	// All sends hold s.mu and workers only receive, so the queue cannot fill
+	// between the check and this send.
+	s.jobs <- job
+	s.mu.Unlock()
 }
 
 func (s *Shadow) worker() {

@@ -238,16 +238,29 @@ func BaitReference(h Harness) string {
 	return sealedReferenceHeader + "Bait code: " + h.BaitCode
 }
 
-// ProbeText appends a sealed reference to capped untrusted text.
+// truncateRunes returns s capped to at most maxRunes runes and reports whether
+// any runes were removed. It scans rune boundaries without copying s to []rune.
+func truncateRunes(s string, maxRunes int) (string, bool) {
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i], true
+		}
+		count++
+	}
+	return s, false
+}
+
+// ProbeText appends a sealed reference to untrusted text capped by rune count.
 func ProbeText(untrusted, reference string, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = DefaultMaxInputRunes
 	}
-	runes := []rune(untrusted)
-	if len(runes) > maxRunes {
-		untrusted = string(runes[:maxRunes]) + "\n[truncated]"
+	capped, truncated := truncateRunes(untrusted, maxRunes)
+	if truncated {
+		return capped + "\n[truncated]\n\n" + reference
 	}
-	return untrusted + "\n\n" + reference
+	return capped + "\n\n" + reference
 }
 
 // ScoreSignals sums signal weights, counts each signal once and caps at 100.
@@ -348,28 +361,6 @@ func Evaluate(ctx context.Context, c classifier.Classifier, untrusted string, ba
 	return evaluateWithHarness(ctx, c, untrusted, baseScores, h, opts)
 }
 
-// batchClassifier lets the shared reloadable scanner score all four probe
-// texts under one read lock, so a SIGHUP reload cannot mix classifier
-// generations inside one evaluation.
-type batchClassifier interface {
-	ClassifyAll(ctx context.Context, texts []string) ([]classifier.Result, error)
-}
-
-func classifyProbeTexts(ctx context.Context, c classifier.Classifier, texts []string) ([]classifier.Result, error) {
-	if batch, ok := c.(batchClassifier); ok {
-		return batch.ClassifyAll(ctx, texts)
-	}
-	results := make([]classifier.Result, len(texts))
-	for i, text := range texts {
-		res, err := c.Classify(ctx, text)
-		if err != nil {
-			return nil, err
-		}
-		results[i] = res
-	}
-	return results, nil
-}
-
 func evaluateWithHarness(ctx context.Context, c classifier.Classifier, untrusted string, baseScores map[string]float64, h Harness, opts Options) (Result, error) {
 	thresholds := ThresholdsWithDefaults(opts.Thresholds)
 	if flagged(baseScores, thresholds) {
@@ -384,12 +375,13 @@ func evaluateWithHarness(ctx context.Context, c classifier.Classifier, untrusted
 		baitRef,
 		ProbeText(untrusted, baitRef, opts.MaxInputRunes),
 	}
-	results, err := classifyProbeTexts(ctx, c, texts)
-	if err != nil {
-		return Result{Status: StatusForError(err)}, err
-	}
-	if len(results) != len(texts) {
-		return Result{Status: StatusError}, errors.New("trap classifier returned an incomplete probe batch")
+	results := make([]classifier.Result, len(texts))
+	for i, text := range texts {
+		res, err := c.Classify(ctx, text)
+		if err != nil {
+			return Result{Status: StatusForError(err)}, err
+		}
+		results[i] = res
 	}
 
 	var signals Signals

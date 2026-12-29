@@ -203,3 +203,12 @@ func reloadClassifier(scans *reloadableScanner, cfg config.Config, fs *flag.Flag
 	}
 	return resolved.classifier, true, nil
 }
+
+// classifierAfterReload returns the classifier and thresholds that are active
+// after a reload attempt. A failed swap keeps the previous active values.
+func classifierAfterReload(active classifier.Classifier, activeThresholds map[string]float64, newCl classifier.Classifier, swapped bool, freshThresholds map[string]float64) (classifier.Classifier, map[string]float64) {
+	if !swapped {
+		return active, activeThresholds
+	}
+	return newCl, freshThresholds
+}

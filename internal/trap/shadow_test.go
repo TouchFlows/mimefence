@@ -1,9 +1,11 @@
 package trap
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -253,6 +255,43 @@ func TestShadowQueueFullAndCloseDropsJobs(t *testing.T) {
 	} else if len(entries) != 0 {
 		t.Fatalf("shadow wrote temporary files: %v", entries)
 	}
+}
+
+func TestShadowQueueFullDoesNotCopyRaw(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	c := classifierFunc(func(ctx context.Context, _ string) (classifier.Result, error) {
+		once.Do(func() { close(entered) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return classifier.Result{}, ctx.Err()
+		}
+		return resultScores(map[string]float64{"attack": -6, "harmful": -8}), nil
+	})
+	origin := testOrigin(c)
+	s := NewShadow(ShadowConfig{
+		Options:   DefaultOptions(),
+		Timeout:   time.Second,
+		Workers:   1,
+		QueueSize: 1,
+	})
+	defer s.Close()
+	s.Enqueue("Q1", rawMail("one"), eligibleVerdictWithOrigin(origin))
+	<-entered
+	s.Enqueue("Q2", rawMail("two"), eligibleVerdictWithOrigin(origin))
+
+	huge := bytes.Repeat([]byte("x"), 8<<20)
+	base := eligibleVerdictWithOrigin(origin)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	s.Enqueue("Q3", huge, base)
+	runtime.ReadMemStats(&after)
+	if delta := after.TotalAlloc - before.TotalAlloc; delta > 1<<20 {
+		t.Fatalf("queue-full Enqueue allocated %d bytes; want no full raw copy", delta)
+	}
+	close(release)
 }
 
 type fakeOrigin struct {
