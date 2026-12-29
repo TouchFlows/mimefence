@@ -41,10 +41,12 @@ type TrapConfig struct {
 	HighAt        int          `json:"high_at"`
 }
 
-// RecipientPolicy maps a recipient pattern to a mode.
+// RecipientPolicy maps a recipient pattern to a mode and optional block overrides.
 type RecipientPolicy struct {
-	Match string `json:"match"`
-	Mode  string `json:"mode"`
+	Match            string   `json:"match"`
+	Mode             string   `json:"mode"`
+	BlockMinSeverity string   `json:"block_min_severity"`
+	BlockRules       []string `json:"block_rules"`
 }
 
 // MilterConfig configures the Postfix Milter adapter. Mode is shadow, enforce or quarantine.
@@ -196,6 +198,19 @@ func Parse(data []byte) (Config, error) {
 		seenPatterns[key] = true
 		if !policy.ValidRecipientMode(rp.Mode) {
 			return Config{}, fmt.Errorf("milter recipient_policies[%d].mode for %q must be skip, shadow, enforce or quarantine, got %q", i, rp.Match, rp.Mode)
+		}
+		if rp.BlockMinSeverity != "" && rp.BlockMinSeverity != "medium" && rp.BlockMinSeverity != "high" {
+			return Config{}, fmt.Errorf("milter recipient_policies[%d].block_min_severity for %q must be medium or high, got %q", i, rp.Match, rp.BlockMinSeverity)
+		}
+		for j, id := range rp.BlockRules {
+			if strings.TrimSpace(id) == "" {
+				return Config{}, fmt.Errorf("milter recipient_policies[%d].block_rules[%d] for %q must not be empty", i, j, rp.Match)
+			}
+		}
+		if len(rp.BlockRules) > 0 {
+			for _, warning := range policy.RuleIDWarnings(rp.BlockRules) {
+				cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("milter recipient_policies[%d] (%s): %s", i, rp.Match, warning))
+			}
 		}
 	}
 	for i, id := range cfg.Milter.BlockRules {

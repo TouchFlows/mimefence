@@ -21,7 +21,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
-const reportUsage = "usage: mimefence report --audit-log path [--config path] [--near-miss] [--recent-suspicious] [--since time] [--until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
+const reportUsage = "usage: mimefence report --audit-log path [--config path] [--near-miss] [--recent-suspicious] [--since time] [--until time] [--compare-since time] [--compare-until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
 
 // countEntry is one ranked item in a report.
 type countEntry struct {
@@ -131,6 +131,7 @@ type reportNearMiss struct {
 type auditReport struct {
 	Path                string                           `json:"path"`
 	Files               []string                         `json:"files,omitempty"`
+	Comparison          *auditReport                     `json:"comparison,omitempty"`
 	Events              int                              `json:"events"`
 	Scanned             int                              `json:"scanned"`
 	Clean               int                              `json:"clean"`
@@ -156,6 +157,8 @@ type reportOptions struct {
 	candidateBlockRules [][]string
 	since               time.Time
 	until               time.Time
+	compareSince        time.Time
+	compareUntil        time.Time
 	nearMiss            bool
 	recentSuspicious    bool
 	thresholds          map[string]float64
@@ -205,6 +208,8 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	recentSuspiciousFlag := fs.Bool("recent-suspicious", false, "include recent suspicious events with redacted evidence for false-positive review")
 	sinceFlag := fs.String("since", "", "include events at or after this time (RFC3339 or YYYY-MM-DD UTC)")
 	untilFlag := fs.String("until", "", "include events at or before this time (RFC3339 or YYYY-MM-DD UTC, end of day)")
+	compareSinceFlag := fs.String("compare-since", "", "include comparison events at or after this time (RFC3339 or YYYY-MM-DD UTC)")
+	compareUntilFlag := fs.String("compare-until", "", "include comparison events at or before this time (RFC3339 or YYYY-MM-DD UTC, end of day)")
 	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: selected minimum finding severity (medium or high); threshold_sweep always covers both")
 	blockRulesFlag := fs.String("block-rules", "", "simulate blocking: comma-separated rule IDs applied to the selected threshold and threshold_sweep; empty allows all rules")
 	var candidateRulesFlag multiStringFlag
@@ -256,6 +261,26 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "mimefence: report: --since must not be after --until")
 		return 2
 	}
+	if set["compare-since"] {
+		t, err := parseReportTime(*compareSinceFlag, false)
+		if err != nil {
+			fmt.Fprintf(stderr, "mimefence: report: --compare-since: %v\n", err)
+			return 2
+		}
+		opts.compareSince = t
+	}
+	if set["compare-until"] {
+		t, err := parseReportTime(*compareUntilFlag, true)
+		if err != nil {
+			fmt.Fprintf(stderr, "mimefence: report: --compare-until: %v\n", err)
+			return 2
+		}
+		opts.compareUntil = t
+	}
+	if !opts.compareSince.IsZero() && !opts.compareUntil.IsZero() && opts.compareSince.After(opts.compareUntil) {
+		fmt.Fprintln(stderr, "mimefence: report: --compare-since must not be after --compare-until")
+		return 2
+	}
 	if set["block-min-severity"] || set["block-rules"] || len(candidateRulesFlag) > 0 {
 		opts.simulate = true
 		opts.minSeverity = "medium"
@@ -282,6 +307,21 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 2
 	}
 	report.Path = *auditLogFlag
+	if opts.hasCompareFilter() {
+		compareOpts := opts
+		compareOpts.since = opts.compareSince
+		compareOpts.until = opts.compareUntil
+		compareOpts.compareSince = time.Time{}
+		compareOpts.compareUntil = time.Time{}
+		comparison, err := summarizeAuditLogFiles(*auditLogFlag, compareOpts)
+		if err != nil {
+			fmt.Fprintf(stderr, "mimefence: report: %v\n", err)
+			return 2
+		}
+		comparison.Path = *auditLogFlag
+		comparison.Files = nil
+		report.Comparison = &comparison
+	}
 
 	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
@@ -816,6 +856,10 @@ func wouldBlock(e telemetry.AuditEvent, opts reportOptions) (blocked bool, unkno
 
 func (o reportOptions) hasTimeFilter() bool {
 	return !o.since.IsZero() || !o.until.IsZero()
+}
+
+func (o reportOptions) hasCompareFilter() bool {
+	return !o.compareSince.IsZero() || !o.compareUntil.IsZero()
 }
 
 func parseAuditEventTime(value string) (time.Time, bool) {

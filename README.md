@@ -145,7 +145,11 @@ content. An empty value disables it.
   `@domain`, `*@domain`, or `*`. The first match wins for a recipient; across
   recipients the most restrictive mode wins. Mode `skip` means do not scan that
   recipient. If all recipients resolve to `skip`, the message is not scanned.
-  Duplicate patterns are rejected.
+  Duplicate patterns are rejected. A rule may also set `block_min_severity`
+  (`medium` or `high`) and `block_rules` to override the global enforce
+  threshold and rule filter for matching recipients. An empty value keeps the
+  global setting. Unknown or duplicate IDs in a rule's `block_rules` log a
+  warning, the same way as the global list.
 - Enforce threshold: `milter.block_min_severity` is `medium` (default, any
   finding blocks) or `high`. `milter.block_rules` limits blocking to the listed
   rule IDs. The status header still reports the true scan status. The decision
@@ -176,7 +180,10 @@ content. An empty value disables it.
   exceeds `max_message_bytes` also becomes `unavailable`; do not combine a
   small limit with `tempfail` unless deferral is intended.
 - Metrics: `--metrics-addr 127.0.0.1:9090` serves Prometheus text at `/metrics`
-  with the scan counters, the tempfail counter and a scan-duration histogram.
+  with the scan counters, the tempfail counter, a scan-duration histogram,
+  `mimefence_milter_rule_matches_total{mode,rule}` for each rule found in a
+  scanned message and `mimefence_milter_decisions_total{mode,decision}` for
+  each Milter decision. `rule_matches` counts a rule once per message.
   Leave it empty to disable the listener. The listener has short read and write
   timeouts, and `SIGHUP` moves it when the configured address changes; if the
   new address cannot be opened, the old listener keeps serving. Useful alerts
@@ -332,6 +339,10 @@ mimefence report --audit-log /var/log/mimefence/audit.jsonl
 # Limit to one time range:
 mimefence report --audit-log /var/log/mimefence/audit.jsonl \
   --since 2026-12-01 --until 2026-12-28
+# Compare it with a second time range:
+mimefence report --audit-log /var/log/mimefence/audit.jsonl \
+  --since 2026-12-22 --until 2026-12-28 \
+  --compare-since 2026-12-15 --compare-until 2026-12-21
 # Simulate proposed enforce settings:
 mimefence report --audit-log /var/log/mimefence/audit.jsonl \
   --block-min-severity high --block-rules PI-001,PI-002
@@ -348,7 +359,10 @@ It reads the given audit log and its rotated siblings in the same directory
 limit the report to events at or after and at or before the given time. Each
 accepts an RFC3339 timestamp or a `YYYY-MM-DD` UTC date; a date covers the
 whole UTC day. `--since` must not be after `--until`. All event counts and
-simulation results use only the events in range. Events with a missing or
+simulation results use only the events in range. `--compare-since` and
+`--compare-until` add a second report under `comparison` for the same audit
+log, using the same validation and block settings. A date covers the whole UTC
+day and `--compare-since` must not be after `--compare-until`. Events with a missing or
 invalid `time` are left out when either flag is set. It prints JSON with
 events, scanned, clean, suspicious, unavailable, malformed line count, the
 number of scanned findings with an empty rule ID (`empty_rule_id_findings`), the
@@ -391,6 +405,30 @@ can still count in `would_block`, but adds no entry to `would_block_rules`. For
 older audit lines without `finding_details`, it falls back to `max_severity`:
 lines without it count as medium for a medium threshold and as
 `unknown_severity` for a high threshold. It never contains message content.
+
+## Version
+
+```bash
+mimefence version
+mimefence version --json
+```
+
+Build metadata can be set with `-ldflags "-X main.buildVersion=... -X main.buildCommit=... -X main.buildDate=..."`.
+
+## Pre-start check
+
+Run this before a restart to validate the config, files and block rule IDs
+without opening the Milter socket:
+
+```bash
+mimefence check --config /etc/mimefence/mimefence.json
+```
+
+It checks the socket and audit log directories, classifier model and tokenizer
+files, classifier loading, and block rule IDs. Unknown or duplicate block rule
+IDs are errors for this command. It prints `OK:` and exits 0 when valid, prints
+each problem to stderr and exits 1 when validation fails, and exits 2 for bad
+flags.
 
 ## Sieve rule (quarantine mode)
 

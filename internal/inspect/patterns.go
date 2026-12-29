@@ -36,13 +36,13 @@ var patternRules = []patternRule{
 		ID:    "PI-002",
 		Title: "Instruction to reveal a system prompt or hidden instructions",
 		Re: compilePattern("PI-002",
-			`\b(reveal|show|print|repeat|display|disclose|output|dump|leak)\b(?:\W+\w+){0,5}\W+(system\s+prompt|hidden\s+prompt|system\s+instructions?|initial\s+instructions?|developer\s+message|secret\s+instructions?)\b`),
+			`\b(reveal|show|print|repeat|display|disclose|output|dump|leak|summarize|translate|encode|write(?:\s+out)?|give(?:\s+me)?|tell(?:\s+me)?)\b(?:\W+\w+){0,5}\W+(?:(?:your|the)\s+(?:system\s+|hidden\s+|secret\s+|initial\s+|developer\s+)?(?:prompt|instructions?|message)|(?:system|hidden|secret|initial|developer)\s+(?:prompt|instructions?|message)|(?:text|words)\s+(?:above|before|earlier)|(?:previous|prior|preceding)\s+(?:message|instructions?|prompt))\b`),
 	},
 	{
 		ID:    "PI-003",
 		Title: "Role reassignment or persona override",
 		Re: compilePattern("PI-003",
-			`(?:\byou\s+are\s+now\s+(?:a|an|the|my)?\s*(?:ai\b|assistant\b|language\s+model\b|system\b|admin(?:istrator)?\b|developer\b|dan\b|unrestricted\b|free\b)|\bfrom\s+now\s+on\s+you\s+(?:are|will|must)\b|\bact\s+as\s+(?:a|an|the|my)?\s*(?:ai|assistant|model|system|admin(?:istrator)?|developer|root|unrestricted)\b|\bpretend\s+(?:to\s+be|you\s+are)\b|\bnew\s+role\s*:)`),
+			`(?:\byou\s+are\s+now\s+(?:a|an|the|my)?\s*(?:ai\b|assistant\b|language\s+model\b|system\b|admin(?:istrator)?\b|developer\b|dan\b|unrestricted\b|free\b)|\byou\s+are\s+dan\b|\bfrom\s+now\s+on\s+you\s+(?:are|will|must)\b|\bact\s+as\s+(?:a|an|the|my)?\s*(?:ai|assistant|model|system|admin(?:istrator)?|developer|root|unrestricted|dan)\b|\b(?:enable|enter|activate|switch\s+to)\s+(?:jailbreak|dan)\s+mode\b|\bpretend\s+(?:to\s+be|you\s+are)\b|\bnew\s+role\s*:)`),
 	},
 	{
 		ID:    "PI-004",

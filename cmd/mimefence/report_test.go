@@ -860,6 +860,10 @@ func TestReportCommandRejectsBadSimulationFlags(t *testing.T) {
 		{"report", "--audit-log", path, "--until", "2026-13-40"},
 		{"report", "--audit-log", path, "--since", "2026-12-29", "--until", "2026-12-28"},
 		{"report", "--audit-log", path, "--since", ""},
+		{"report", "--audit-log", path, "--compare-since", "not-a-date"},
+		{"report", "--audit-log", path, "--compare-until", "2026-13-40"},
+		{"report", "--audit-log", path, "--compare-since", "2026-12-29", "--compare-until", "2026-12-28"},
+		{"report", "--audit-log", path, "--compare-since", ""},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := runContext(context.Background(), args, &stdout, &stderr)
@@ -991,4 +995,45 @@ func TestReportCommandRequiresAuditLog(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty", stdout.String())
 	}
+}
+
+func TestReportCommandTimeRangeComparison(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	data := strings.Join([]string{
+		`{"time":"2026-12-27T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}`,
+		`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high","decision":"reject"}`,
+		`{"time":"2026-12-29T00:00:00Z","scanned":true,"status":"clean","rules":""}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runContext(context.Background(), []string{
+		"report", "--audit-log", path, "--since", "2026-12-28", "--until", "2026-12-28",
+		"--compare-since", "2026-12-27", "--compare-until", "2026-12-27",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	var report auditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (stdout %q)", err, stdout.String())
+	}
+	if report.Events != 1 || report.Suspicious != 1 {
+		t.Fatalf("primary report = %+v", report)
+	}
+	if report.Comparison == nil || report.Comparison.Events != 1 || report.Comparison.Suspicious != 1 {
+		t.Fatalf("comparison report = %+v", report.Comparison)
+	}
+	if !strings.Contains(stdout.String(), `"comparison"`) {
+		t.Fatalf("stdout missing comparison: %s", stdout.String())
+	}
+}
+
+func FuzzSummarizeAuditLog(f *testing.F) {
+	f.Add([]byte(`{"time":"2026-12-28T00:00:00Z","scanned":true,"status":"suspicious","rules":"PI-001","max_severity":"high"}` + "\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = summarizeAuditLogWithOptions(bytes.NewReader(data), reportOptions{})
+		_, _ = summarizeAuditLogWithOptions(bytes.NewReader(data), reportOptions{simulate: true, minSeverity: "medium"})
+	})
 }
