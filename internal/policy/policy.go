@@ -227,7 +227,7 @@ var knownRuleIDs = map[string]bool{
 	"PI-004": true, "PI-005": true, "PI-006": true,
 	"PI-007": true, "PI-008": true, "PI-009": true,
 	"UNI-BIDI": true, "UNI-TAG": true, "UNI-ZW": true,
-	"CLF-001": true, "CLF-002": true,
+	"CLF-001": true, "CLF-002": true, "TRP-001": true,
 }
 
 // RuleIDWarnings returns a warning for each duplicate or unknown rule ID in

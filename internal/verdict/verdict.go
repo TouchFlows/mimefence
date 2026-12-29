@@ -32,6 +32,7 @@ const (
 	CategoryUnicodeObfuscation Category = "unicode-obfuscation"
 	CategoryInstructionPattern Category = "instruction-pattern"
 	CategoryClassifier         Category = "classifier"
+	CategoryTrap               Category = "trap"
 )
 
 // Location says where in the message a finding was seen.
@@ -60,6 +61,9 @@ type ClassifierSummary struct {
 	Reason  string             `json:"reason,omitempty"`
 	Scores  map[string]float64 `json:"scores,omitempty"`
 	Chunks  int                `json:"chunks,omitempty"`
+	// Origin is an opaque in-process token for the classifier that produced
+	// Scores. It is never serialized and never changes a verdict.
+	Origin any `json:"-"`
 }
 
 // Verdict is the structured result for one message.

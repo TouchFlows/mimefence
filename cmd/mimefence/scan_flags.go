@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/TouchFlows/mimefence/internal/classifier"
 	"github.com/TouchFlows/mimefence/internal/config"
 	"github.com/TouchFlows/mimefence/internal/inspect"
 	"github.com/TouchFlows/mimefence/internal/policy"
@@ -50,7 +51,14 @@ func warnRuleIDProblems(w io.Writer, source string, ruleIDs []string) {
 	}
 }
 
-func resolveScanner(cfg config.Config, fs *flag.FlagSet, f *scanFlags, strict ...bool) (inspect.Options, io.Closer, error) {
+type resolvedScanner struct {
+	opts       inspect.Options
+	classifier classifier.Classifier
+	closer     io.Closer
+	model      string
+}
+
+func resolveScanner(cfg config.Config, fs *flag.FlagSet, f *scanFlags, strict ...bool) (resolvedScanner, error) {
 	requireClassifier := len(strict) > 0 && strict[0]
 	set := make(map[string]bool)
 	fs.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
@@ -69,35 +77,40 @@ func resolveScanner(cfg config.Config, fs *flag.FlagSet, f *scanFlags, strict ..
 	}
 	timeout, err := time.ParseDuration(cfg.Classifier.Timeout)
 	if err != nil {
-		return inspect.Options{}, nil, fmt.Errorf("config: classifier timeout: %w", err)
+		return resolvedScanner{}, fmt.Errorf("config: classifier timeout: %w", err)
 	}
 	if set["timeout"] {
 		if *f.timeout <= 0 {
-			return inspect.Options{}, nil, fmt.Errorf("--timeout must be > 0, got %s", *f.timeout)
+			return resolvedScanner{}, fmt.Errorf("--timeout must be > 0, got %s", *f.timeout)
 		}
 		timeout = *f.timeout
 	}
 	totalTimeout, err := time.ParseDuration(cfg.Classifier.TotalTimeout)
 	if err != nil {
-		return inspect.Options{}, nil, fmt.Errorf("config: classifier total_timeout: %w", err)
+		return resolvedScanner{}, fmt.Errorf("config: classifier total_timeout: %w", err)
 	}
 	if set["total-timeout"] {
 		if *f.totalTimeout <= 0 {
-			return inspect.Options{}, nil, fmt.Errorf("--total-timeout must be > 0, got %s", *f.totalTimeout)
+			return resolvedScanner{}, fmt.Errorf("--total-timeout must be > 0, got %s", *f.totalTimeout)
 		}
 		totalTimeout = *f.totalTimeout
 	}
 	threads := cfg.Classifier.Threads
 	if set["threads"] {
 		if *f.threads < 0 {
-			return inspect.Options{}, nil, fmt.Errorf("--threads must be >= 0, got %d", *f.threads)
+			return resolvedScanner{}, fmt.Errorf("--threads must be >= 0, got %d", *f.threads)
 		}
 		threads = *f.threads
 	}
 
 	cl, closer, err := newClassifier(backend, model, tokenizer, threads, timeout, totalTimeout, requireClassifier)
 	if err != nil {
-		return inspect.Options{}, nil, err
+		return resolvedScanner{}, err
 	}
-	return inspect.Options{Thresholds: cfg.Classifier.Thresholds, Classifier: cl}, closer, nil
+	return resolvedScanner{
+		opts:       inspect.Options{Thresholds: cfg.Classifier.Thresholds, Classifier: cl},
+		classifier: cl,
+		closer:     closer,
+		model:      model,
+	}, nil
 }
