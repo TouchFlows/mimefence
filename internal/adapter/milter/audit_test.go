@@ -108,6 +108,34 @@ func TestAuditLogRecordsRuleNamesAndScores(t *testing.T) {
 	}
 }
 
+func TestAuditLogRecordsScripts(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeShadow,
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			v := verdict.New(nil)
+			v.Scripts = []string{"cyrillic"}
+			return v
+		},
+	})
+	c := newTestClient(t, sock)
+	_ = c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Привет"), 1)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("audit events = %d, want 1", len(events))
+	}
+	if len(events[0].Scripts) != 1 || events[0].Scripts[0] != "cyrillic" {
+		t.Fatalf("scripts = %v, want [cyrillic]", events[0].Scripts)
+	}
+}
+
 func TestAuditLogNonExternalNotScanned(t *testing.T) {
 	var mu sync.Mutex
 	var events []telemetry.AuditEvent

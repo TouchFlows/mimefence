@@ -99,6 +99,7 @@ type auditReport struct {
 	EmptyRuleIDFindings int                              `json:"empty_rule_id_findings"`
 	TopRules            []countEntry                     `json:"top_rules,omitempty"`
 	RuleCounts          []countEntry                     `json:"rule_counts,omitempty"`
+	ScriptCounts        []countEntry                     `json:"script_counts,omitempty"`
 	ScoreRanges         map[string]scoreRange            `json:"score_ranges,omitempty"`
 	ScoreRangesByStatus map[string]map[string]scoreRange `json:"score_ranges_by_status,omitempty"`
 	TopRecipients       []countEntry                     `json:"top_recipients,omitempty"`
@@ -256,6 +257,7 @@ type auditAccumulator struct {
 	emptyRuleIDFindings int
 	rules               map[string]int
 	ruleCounts          map[string]int
+	scripts             map[string]int
 	scoreRanges         map[string]scoreRange
 	scoreRangesByStatus map[string]map[string]scoreRange
 	recipients          map[string]int
@@ -271,6 +273,7 @@ func newAuditAccumulator(opts reportOptions) *auditAccumulator {
 		opts:                opts,
 		rules:               make(map[string]int),
 		ruleCounts:          make(map[string]int),
+		scripts:             make(map[string]int),
 		scoreRanges:         make(map[string]scoreRange),
 		scoreRangesByStatus: make(map[string]map[string]scoreRange),
 		recipients:          make(map[string]int),
@@ -333,6 +336,11 @@ func (a *auditAccumulator) add(r io.Reader) error {
 		ids := splitRules(e.Rules)
 		for _, id := range ids {
 			a.ruleCounts[id]++
+		}
+		for _, script := range e.Scripts {
+			if script != "" {
+				a.scripts[script]++
+			}
 		}
 		addScoreRanges(a.scoreRanges, e.Scores)
 		if e.Status != "" && len(e.Scores) > 0 {
@@ -430,6 +438,7 @@ func (a *auditAccumulator) report() auditReport {
 		EmptyRuleIDFindings: a.emptyRuleIDFindings,
 		TopRules:            topCounts(a.rules),
 		RuleCounts:          sortedCounts(a.ruleCounts, 0),
+		ScriptCounts:        sortedCounts(a.scripts, 0),
 		TopRecipients:       topCounts(a.recipients),
 	}
 	if len(a.scoreRanges) > 0 {

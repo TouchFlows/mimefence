@@ -989,6 +989,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		event.Rules = policy.RuleList(v.Findings)
 		event.MaxSeverity = policy.MaxSeverity(v.Findings)
 		event.FindingDetails = auditFindingDetails(v.Findings)
+		event.Scripts = v.Scripts
 		if v.Classifier != nil && len(v.Classifier.Scores) > 0 {
 			event.Scores = make(map[string]float64, len(v.Classifier.Scores))
 			for name, score := range v.Classifier.Scores {

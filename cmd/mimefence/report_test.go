@@ -37,6 +37,30 @@ func TestSummarizeAuditLog(t *testing.T) {
 	}
 }
 
+func TestSummarizeAuditLogScriptCounts(t *testing.T) {
+	input := strings.Join([]string{
+		`{"scanned":true,"status":"clean","scripts":["latin"]}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-001","scripts":["cyrillic"]}`,
+		`{"scanned":true,"status":"suspicious","rules":"PI-001","scripts":["latin","cyrillic"]}`,
+		`{"scanned":false,"status":"clean","scripts":["han"]}`,
+		`{"scanned":true,"status":"unavailable"}`,
+	}, "\n")
+
+	report, err := summarizeAuditLog(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	want := []countEntry{{Key: "cyrillic", Count: 2}, {Key: "latin", Count: 2}}
+	if len(report.ScriptCounts) != len(want) {
+		t.Fatalf("script counts = %+v, want %+v", report.ScriptCounts, want)
+	}
+	for i := range want {
+		if report.ScriptCounts[i] != want[i] {
+			t.Fatalf("script counts = %+v, want %+v", report.ScriptCounts, want)
+		}
+	}
+}
+
 func TestSummarizeAuditLogScoresAndRuleCounts(t *testing.T) {
 	input := strings.Join([]string{
 		`{"scanned":true,"status":"clean","scores":{"attack":-5.25,"harmful":-8.5}}`,

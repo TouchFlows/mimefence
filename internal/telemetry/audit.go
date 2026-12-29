@@ -34,6 +34,7 @@ type AuditEvent struct {
 	MaxSeverity    string             `json:"max_severity,omitempty"`
 	FindingDetails []AuditFinding     `json:"finding_details,omitempty"`
 	Scores         map[string]float64 `json:"scores,omitempty"`
+	Scripts        []string           `json:"scripts,omitempty"`
 	DurationMs     int64              `json:"duration_ms,omitempty"`
 	Decision       string             `json:"decision"`
 	HeadersAdded   bool               `json:"headers_added,omitempty"`

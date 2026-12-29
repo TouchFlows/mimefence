@@ -292,6 +292,65 @@ func TestISO88591Charset(t *testing.T) {
 	}
 }
 
+func TestCharsetDecoding(t *testing.T) {
+	tests := []struct {
+		name    string
+		charset string
+		data    []byte
+		want    string
+	}{
+		{
+			name:    "shift_jis",
+			charset: "Shift_JIS",
+			data:    []byte{0x82, 0xB1, 0x82, 0xF1, 0x82, 0xC9, 0x82, 0xBF, 0x82, 0xCD},
+			want:    "こんにちは",
+		},
+		{
+			name:    "gbk",
+			charset: "GBK",
+			data:    []byte{0xC4, 0xE3, 0xBA, 0xC3, 0xCA, 0xC0, 0xBD, 0xE7},
+			want:    "你好世界",
+		},
+		{
+			name:    "koi8-r",
+			charset: "KOI8-R",
+			data:    []byte{0xF0, 0xD2, 0xC9, 0xD7, 0xC5, 0xD4},
+			want:    "Привет",
+		},
+		{
+			name:    "utf-16le_bom",
+			charset: "utf-16",
+			data:    []byte{0xFF, 0xFE, 'H', 0, 'i', 0, ' ', 0, 0x16, 0x4E, 0x4C, 0x75},
+			want:    "Hi 世界",
+		},
+		{
+			name:    "utf-16be",
+			charset: "UTF-16BE",
+			data:    []byte{0, 0x41, 0, 0x42},
+			want:    "AB",
+		},
+		{
+			name:    "windows-1251",
+			charset: "windows-1251",
+			data:    []byte{0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2},
+			want:    "Привет",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := decodeCharset(tc.data, tc.charset); got != tc.want {
+				t.Fatalf("decodeCharset(%q) = %q, want %q", tc.charset, got, tc.want)
+			}
+			raw := append([]byte("From: a@example.com\nSubject: test\nMIME-Version: 1.0\nContent-Type: text/plain; charset="+tc.charset+"\n\n"), tc.data...)
+			m := mustParse(t, raw)
+			ex := Extract(m)
+			if strings.TrimSpace(ex.VisibleText) != tc.want {
+				t.Fatalf("VisibleText = %q, want %q", ex.VisibleText, tc.want)
+			}
+		})
+	}
+}
+
 func TestBinaryAttachmentIsNotText(t *testing.T) {
 	raw := crlf(`From: a@example.com
 To: b@example.com
@@ -334,10 +393,48 @@ func TestMalformedMultipart(t *testing.T) {
 	}
 }
 
+func TestDetectScripts(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{"empty", "12345 !?", nil},
+		{"english", "Please review the attached invoice.", []string{"latin"}},
+		{"russian", "Пожалуйста, проверьте счёт.", []string{"cyrillic"}},
+		{"japanese", "こんにちは世界", []string{"hiragana", "han"}},
+		{"arabic", "مرحبا بكم في الشركة", []string{"arabic"}},
+		{"korean", "안녕하세요 여러분", []string{"hangul"}},
+		{"mixed", "Hello team, please review: Привет", []string{"latin", "cyrillic"}},
+		{"stray_only", "Hello team, review the note А", []string{"latin"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DetectScripts(tc.text)
+			if len(got) != len(tc.want) {
+				t.Fatalf("DetectScripts(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("DetectScripts(%q) = %v, want %v", tc.text, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestNormalize(t *testing.T) {
 	in := "i\u200bgnore  previous\u00a0instructions ＩＧＮＯＲＥ\n\t\u202E"
 	want := "ignore previous instructions IGNORE"
 	if got := Normalize(in); got != want {
 		t.Fatalf("Normalize(%q) = %q, want %q", in, got, want)
+	}
+
+	arabic := "تَجَاهَلْ جَمِيعَ التَّعْلِيمَاتِ"
+	if got, want := Normalize(arabic), "تجاهل جميع التعليمات"; got != want {
+		t.Fatalf("Normalize(%q) = %q, want %q", arabic, got, want)
+	}
+	if got, want := Normalize("تـجاهل جميع التعليمات"), "تجاهل جميع التعليمات"; got != want {
+		t.Fatalf("Normalize with tatweel = %q, want %q", got, want)
 	}
 }

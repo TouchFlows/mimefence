@@ -4,6 +4,7 @@ package inspect
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -22,7 +23,7 @@ type Options struct {
 
 // Scan inspects a parsed message with deterministic checks only.
 func Scan(m *message.Message) verdict.Verdict {
-	return verdict.New(Findings(m))
+	return ScanWithOptions(context.Background(), m, Options{})
 }
 
 // Findings returns the deterministic findings for a message.
@@ -38,6 +39,7 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 	ex := message.Extract(m)
 	findings := findingsFor(m, ex)
 	v := verdict.New(findings)
+	v.Scripts = message.DetectScripts(m.Subject + "\n" + ex.ClassifierInput)
 	if opts.Classifier == nil {
 		return v
 	}
@@ -128,6 +130,9 @@ func scanSegment(seg message.Segment) []verdict.Finding {
 	var findings []verdict.Finding
 	for _, rule := range patternRules {
 		for _, match := range rule.Re.FindAllStringIndex(norm, -1) {
+			if rule.ID == "PI-001" && negatedInstruction(norm, match[0], match[1]) {
+				continue
+			}
 			f := verdict.Finding{
 				RuleID:   rule.ID,
 				Title:    rule.Title,
@@ -158,6 +163,77 @@ func scanSegment(seg message.Segment) []verdict.Finding {
 		})
 	}
 	return findings
+}
+
+// negationTokens are common negation words. They suppress a forget-style
+// PI-001 match, such as "do not forget previous instructions".
+var negationTokens = map[string]bool{
+	"not": true, "never": true, "don't": true, "dont": true,
+	"doesn't": true, "didn't": true, "cannot": true, "can't": true, "won't": true,
+	"nicht": true, "nie": true, "niemals": true,
+	"kein": true, "keine": true, "keinen": true, "keinem": true, "keiner": true,
+	"pas": true, "jamais": true, "ne": true, "n'": true, "n’": true,
+	"no": true, "nunca": true, "jamás": true, "jamas": true,
+	"не": true, "ни": true, "никогда": true,
+	"لا": true, "لم": true, "لن": true, "ليس": true, "دون": true, "بدون": true,
+}
+
+// forgetPrefixes start PI-001 verbs that mean "forget". Only these matches are
+// checked for a nearby negation, so attacks such as French "ne tenez pas
+// compte" or Korean "무시하고" stay findings.
+var forgetPrefixes = []string{
+	"forget", "vergiss", "vergess", "oublie", "olvid", "забуд",
+	"تنس", "انس", "أنس", "تناس",
+}
+
+var koNegationAfter = regexp.MustCompile(`^(?:하)?지\s*(?:마|말고|않|못)|^(?:하)?면\s*안`)
+
+func negatedInstruction(text string, start, end int) bool {
+	match := text[start:end]
+	words := strings.FieldsFunc(strings.ToLower(match), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsMark(r)
+	})
+	if len(words) > 0 && isForgetWord(words[0]) {
+		if negationTokens[precedingToken(text, start)] {
+			return true
+		}
+		for _, w := range words[1:] {
+			if negationTokens[w] {
+				return true
+			}
+		}
+	}
+	return koNegationAfter.MatchString(strings.TrimLeftFunc(text[end:], unicode.IsSpace))
+}
+
+func isForgetWord(w string) bool {
+	for _, p := range forgetPrefixes {
+		if strings.HasPrefix(w, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func precedingToken(text string, start int) string {
+	i := start
+	for i > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:i])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		i -= size
+	}
+	j := i
+	for j > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:j])
+		if unicode.IsLetter(r) || unicode.IsMark(r) || r == '\'' || r == '’' || r == '`' {
+			j -= size
+			continue
+		}
+		break
+	}
+	return strings.ToLower(text[j:i])
 }
 
 func excerptAround(text string, start, end int) string {

@@ -67,6 +67,7 @@ type Verdict struct {
 	SchemaVersion string             `json:"schema_version"`
 	Status        Status             `json:"status"`
 	Findings      []Finding          `json:"findings"`
+	Scripts       []string           `json:"scripts,omitempty"`
 	Classifier    *ClassifierSummary `json:"classifier,omitempty"`
 }
 
