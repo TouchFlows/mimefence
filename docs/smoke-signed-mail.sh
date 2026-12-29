@@ -34,6 +34,10 @@
 #                 (messages sent by this script are compared automatically)
 #   MAIL_LOG      Postfix/OpenDKIM/Amavis log (default: /var/log/mail.log)
 #   SIEVE_LOG     Dovecot LDA log (default: /var/log/dovecot-sieve.log)
+#   SIEVE_QUARANTINE  set to 1 when packaging/dovecot/mimefence-quarantine.sieve
+#                 is installed. In quarantine mode the script then requires the
+#                 suspicious message in the Quarantine folder and the clean
+#                 message in the inbox (default: 0)
 #   TIMEOUT       seconds to wait for delivery (default: 120)
 #   FAIL_OPEN     set to 1 for the fail-open check: stop MIMEFENCE, send mail
 #                 while it is stopped, verify delivery, restart it on exit.
@@ -75,6 +79,7 @@ SUBJECT="${SUBJECT:-MIMEFence signed smoke test}"
 BASELINE_EML="${BASELINE_EML:-}"
 MAIL_LOG="${MAIL_LOG:-/var/log/mail.log}"
 SIEVE_LOG="${SIEVE_LOG:-/var/log/dovecot-sieve.log}"
+SIEVE_QUARANTINE="${SIEVE_QUARANTINE:-0}"
 TIMEOUT="${TIMEOUT:-120}"
 FAIL_OPEN="${FAIL_OPEN:-0}"
 SEND_MAIL="${SEND_MAIL:-1}"
@@ -86,6 +91,10 @@ fi
 case "$MODE" in
     shadow|enforce|quarantine) ;;
     *) echo "FAIL: MODE must be shadow, enforce, or quarantine" >&2; exit 1 ;;
+esac
+case "$SIEVE_QUARANTINE" in
+    0|1) ;;
+    *) echo "FAIL: SIEVE_QUARANTINE must be 0 or 1" >&2; exit 1 ;;
 esac
 SOCKET="${SOCKET:-/var/spool/postfix/mimefence/mimefence.sock}"
 SERVICE="${SERVICE:-mimefence-milter.service}"
@@ -139,16 +148,16 @@ header_value() {
     grep -Eim1 "^${name}:" "$file" | sed -E "s/^${name}:[[:space:]]*//I" | tr -d '\r'
 }
 
-# Look in MAILBOX_DIR, its new/ or cur/ sibling, and the Junk folder, so a
-# message opened by a mail client or filed by Sieve is still found. After a
-# send, only files newer than this run are opened.
+# Look in MAILBOX_DIR, its new/ or cur/ sibling, and the Junk, Spam and
+# Quarantine folders, so a message opened by a mail client or filed by Sieve
+# is still found. After a send, only files newer than this run are opened.
 find_message() {
     local dir=${1%/}
     local subject=$2
     local root=$dir
     case "$dir" in */new|*/cur) root=${dir%/*} ;; esac
     local d candidate
-    for d in "$dir" "$root/new" "$root/cur" "$root/.Junk/new" "$root/.Junk/cur" "$root/.Spam/new" "$root/.Spam/cur"; do
+    for d in "$dir" "$root/new" "$root/cur" "$root/.Junk/new" "$root/.Junk/cur" "$root/.Spam/new" "$root/.Spam/cur" "$root/.Quarantine/new" "$root/.Quarantine/cur"; do
         [ -d "$d" ] || continue
         for candidate in "$d"/*; do
             [ -f "$candidate" ] || continue
@@ -666,6 +675,11 @@ if [ "$MODE" = "quarantine" ]; then
     verify_delivered "$clean_msg" "quarantine" "$SENT_EML" "$SENT_MSGID"
     clean_status=$(header_value "$clean_msg" 'X-MIMEFence-Status')
     [ "$clean_status" = "clean" ] || fail "clean message status = $clean_status, want clean"
+    if [ "$SIEVE_QUARANTINE" = "1" ]; then
+        case "$clean_msg" in
+            */.Quarantine/*) fail "clean message was moved to Quarantine" ;;
+        esac
+    fi
 
     if [ "$SEND_ENABLED" = "1" ]; then
         note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect delivered and tagged"
@@ -682,6 +696,15 @@ if [ "$MODE" = "quarantine" ]; then
         [ "$susp_mode" = "quarantine" ] || fail "suspicious message mode = $susp_mode, want quarantine"
         [ "$susp_status" = "suspicious" ] || fail "suspicious message status = $susp_status, want suspicious"
         [ "$susp_decision" = "quarantine" ] || fail "suspicious message decision = $susp_decision, want quarantine"
+        if [ "$SIEVE_QUARANTINE" = "1" ]; then
+            case "$susp_msg" in
+                */.Quarantine/*) ;;
+                *) fail "suspicious message not filed to the Quarantine folder: $susp_msg" ;;
+            esac
+            note "OK Sieve: suspicious message filed to Quarantine, clean message left in inbox"
+        else
+            note "Sieve filing not checked (set SIEVE_QUARANTINE=1 when the Sieve rule is installed)"
+        fi
     fi
     note "Quarantine check passed: suspicious message delivered and tagged for Sieve"
 fi
