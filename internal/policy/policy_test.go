@@ -251,6 +251,21 @@ func TestResolveRecipientPolicy(t *testing.T) {
 		{"override", []string{"user@example.com"}, rules, ModeShadow, "medium", []string{"PI-002"}, ModeEnforce, "high", []string{"PI-001"}},
 		{"skip all", []string{"admin@example.com"}, rules, ModeShadow, "medium", nil, "", "medium", nil},
 		{"most restrictive wins", []string{"admin@example.com", "user@example.com"}, rules, ModeShadow, "medium", nil, ModeEnforce, "high", []string{"PI-001"}},
+		{"same mode block rules override", []string{"user@example.com"}, []RecipientRule{
+			{Pattern: "@example.com", Mode: ModeEnforce, BlockRules: []string{"PI-002"}},
+		}, ModeEnforce, "medium", []string{"PI-001"}, ModeEnforce, "medium", []string{"PI-002"}},
+		{"same mode less restrictive severity override", []string{"user@example.com"}, []RecipientRule{
+			{Pattern: "@example.com", Mode: ModeEnforce, BlockMinSeverity: "medium"},
+		}, ModeEnforce, "high", nil, ModeEnforce, "medium", nil},
+		{"same mode equal severity with block rules", []string{"user@example.com"}, []RecipientRule{
+			{Pattern: "@example.com", Mode: ModeEnforce, BlockMinSeverity: "medium", BlockRules: []string{"CLF-001"}},
+		}, ModeEnforce, "medium", []string{"PI-001"}, ModeEnforce, "medium", []string{"CLF-001"}},
+		{"same mode shadow severity override", []string{"user@example.com"}, []RecipientRule{
+			{Pattern: "@example.com", Mode: ModeShadow, BlockMinSeverity: "high"},
+		}, ModeShadow, "medium", nil, ModeShadow, "high", nil},
+		{"rule override keeps default severity when unset", []string{"user@example.com"}, []RecipientRule{
+			{Pattern: "@example.com", Mode: ModeEnforce, BlockRules: []string{"PI-002"}},
+		}, ModeEnforce, "high", []string{"PI-001"}, ModeEnforce, "high", []string{"PI-002"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

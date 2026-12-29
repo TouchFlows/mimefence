@@ -148,6 +148,7 @@ func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultM
 	}
 	bestRank := ModeRank(result.Mode)
 	bestSeverityRank := severityRank(result.BlockMinSeverity)
+	bestFromRule := false
 	hasScan := false
 	best := result
 	for _, rcpt := range recipients {
@@ -162,15 +163,19 @@ func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultM
 		candidateMode := defaultMode
 		candidateMin := defaultMinSeverity
 		candidateRules := append([]string(nil), defaultBlockRules...)
+		candidateFromRule := false
 		if matched != nil {
 			if strings.TrimSpace(matched.Mode) != "" {
 				candidateMode = matched.Mode
+				candidateFromRule = true
 			}
 			if strings.TrimSpace(matched.BlockMinSeverity) != "" {
 				candidateMin = matched.BlockMinSeverity
+				candidateFromRule = true
 			}
 			if matched.BlockRules != nil {
 				candidateRules = append([]string(nil), matched.BlockRules...)
+				candidateFromRule = true
 			}
 		}
 		if candidateMode == ModeSkip {
@@ -179,7 +184,19 @@ func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultM
 		hasScan = true
 		modeRank := ModeRank(candidateMode)
 		severityRankValue := severityRank(candidateMin)
-		if modeRank > bestRank || (modeRank == bestRank && severityRankValue > bestSeverityRank) {
+		// A matched rule's block overrides apply even when its mode rank
+		// equals the default mode rank. Across matched rules, the most
+		// restrictive severity wins.
+		replace := false
+		switch {
+		case modeRank > bestRank:
+			replace = true
+		case modeRank == bestRank && candidateFromRule && !bestFromRule:
+			replace = true
+		case modeRank == bestRank && candidateFromRule == bestFromRule && severityRankValue > bestSeverityRank:
+			replace = true
+		}
+		if replace {
 			best = RecipientResolution{
 				Mode:             candidateMode,
 				BlockMinSeverity: candidateMin,
@@ -187,6 +204,7 @@ func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultM
 			}
 			bestRank = modeRank
 			bestSeverityRank = severityRankValue
+			bestFromRule = candidateFromRule
 		}
 	}
 	if !hasScan {
