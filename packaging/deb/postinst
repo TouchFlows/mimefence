@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    systemd-sysusers /usr/lib/sysusers.d/mimefence.conf
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/mimefence-milter.conf
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        if [ -n "$2" ]; then
+            # Upgrade: restart only if it was already running.
+            systemctl try-restart mimefence-milter.service || true
+        fi
+    fi
+    if [ -z "$2" ]; then
+        echo "MIMEFence is installed but not started, and Postfix is unchanged."
+        echo "Next steps: /usr/share/doc/mimefence/milter.md"
+    fi
+fi

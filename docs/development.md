@@ -40,3 +40,21 @@ mimefence version --json
 ```
 
 Build metadata can be set with `-ldflags "-X main.buildVersion=... -X main.buildCommit=... -X main.buildDate=..."`.
+
+## Releasing
+
+1. Check that CI is green on `main`.
+2. Push a tag from `main`, for example:
+
+   ```bash
+   git tag -a v0.1.0 -m "MIMEFence v0.1.0"
+   git push origin v0.1.0
+   ```
+
+3. `.github/workflows/release.yml` tests and installs the package, then creates a
+   **draft** release with archives, `.deb` packages and `SHA256SUMS`.
+4. Edit the notes on GitHub and publish the draft.
+
+A tag with a suffix, such as `v0.1.0-rc1`, is marked as a pre-release. To build
+the same files locally, run `packaging/release/build.sh v0.1.0`; they go to
+`dist/`.

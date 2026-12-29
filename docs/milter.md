@@ -154,6 +154,29 @@ content. An empty value disables it.
 - It never adds, removes or changes `ARC-*` headers, signed headers such as
   `DKIM-Signature`, or body content.
 
+## Install from the Debian package
+
+Releases include a `.deb` for `amd64` and `arm64`, built without the ONNX
+classifier. Download it with `SHA256SUMS`, then:
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+sudo apt install ./mimefence_*.deb
+sudo runuser -u mimefence -g postfix -- mimefence check --config /etc/mimefence/mimefence.json
+sudo systemctl enable --now mimefence-milter.service
+sudo mimefence health
+```
+
+The package does not start the service or change Postfix. To attach the Milter,
+follow the Postfix steps under [Install notes](#install-notes). Its config uses
+shadow mode, turns the classifier off and hides recipient names in the audit log.
+
+If you installed MIMEFence by hand before, remove
+`/etc/systemd/system/mimefence-milter.service` and `/usr/local/bin/mimefence`
+first. Otherwise systemd keeps running the old binary. When `apt` asks about
+`/etc/mimefence/mimefence.json`, keep your own version. If that config uses the
+ONNX classifier, do not use this package: the service would refuse to start.
+
 ## Install notes
 
 - Put the binary at `/usr/local/bin/mimefence` and the config at

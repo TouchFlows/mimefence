@@ -1,0 +1,11 @@
+{
+  "classifier": {
+    "backend": "off"
+  },
+  "milter": {
+    "socket": "/var/spool/postfix/mimefence/mimefence.sock",
+    "mode": "shadow",
+    "audit_log": "/var/log/mimefence/audit.jsonl",
+    "audit_redact_recipients": true
+  }
+}
