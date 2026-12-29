@@ -85,6 +85,50 @@ func TestMessageSizeLimitStillStripsReservedHeaders(t *testing.T) {
 	}
 }
 
+func TestMessageSizeLimitDKIMCoveredReservedHeader(t *testing.T) {
+	tests := []struct {
+		name     string
+		mode     string
+		wantResp byte
+	}{
+		{"enforce", policy.ModeEnforce, respReject},
+		{"quarantine", policy.ModeQuarantine, respReject},
+		{"shadow", policy.ModeShadow, respContinue},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var scanned int32
+			sock := startTestServer(t, Config{
+				Mode:            tc.mode,
+				MaxMessageBytes: 32,
+				Scan: func(context.Context, []byte) verdict.Verdict {
+					atomic.AddInt32(&scanned, 1)
+					return verdict.New(nil)
+				},
+			})
+			c := newTestClient(t, sock)
+			responses := c.message("25", "", []testHeader{
+				{"Content-Type", "text/plain"},
+				{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel; h=from:to:subject:X-MIMEFence-Status; bh=abc; b=def"},
+				{"X-MIMEFence-Status", "forged"},
+			}, []byte("Hello"), 1)
+
+			if got := atomic.LoadInt32(&scanned); got != 0 {
+				t.Fatalf("scan calls = %d, want 0 for oversized message", got)
+			}
+			if chg := changes(responses); len(chg) != 0 {
+				t.Fatalf("reserved header changes = %+v, want none for DKIM-covered header", chg)
+			}
+			if adds := addedMap(responses); len(adds) != 0 {
+				t.Fatalf("result headers added next to DKIM-covered header: %+v", adds)
+			}
+			if responses[len(responses)-1].cmd != tc.wantResp {
+				t.Fatalf("last response = %+v, want %q", responses[len(responses)-1], tc.wantResp)
+			}
+		})
+	}
+}
+
 func TestMessageSizeLimitAtBoundary(t *testing.T) {
 	var scanned int32
 	sock := startTestServer(t, Config{

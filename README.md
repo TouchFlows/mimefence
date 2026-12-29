@@ -27,8 +27,10 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
 - Per-recipient policy, block thresholds and block rule lists.
 - Fail-open delivery by default, with optional `tempfail` when a scan is
   unavailable.
-- Removes sender-supplied `X-MIMEFence-*` headers, keeps DKIM-signed headers,
-  and never rewrites message bodies, `ARC-*` headers or signed headers.
+- Removes sender-supplied `X-MIMEFence-*` headers, rejects external mail with
+  a DKIM-covered `X-MIMEFence-*` header in enforce and quarantine modes, keeps
+  DKIM-signed headers, and never rewrites message bodies, `ARC-*` headers or
+  signed headers.
 - JSON-lines audit log with recipient redaction and log rotation.
 - Shadow-to-enforce report with score ranges, rule counts and block simulation.
 - Prometheus metrics for scan counters, tempfails and scan duration.
@@ -200,8 +202,12 @@ Behavior:
   sender-supplied `X-MIMEFence-*` headers removed (case-insensitive). This
   applies to non-external mail passed to the Milter as well. The exception is
   a sender-supplied reserved header covered by a `DKIM-Signature` `h=` tag:
-  removing it would break the DKIM signature, so the header is kept and no
-  result headers are added. Uncovered reserved headers are still removed.
+  removing it would break the DKIM signature. In `enforce` and `quarantine`
+  modes the Milter rejects external inbound mail with such a header, so a
+  forged `X-MIMEFence-*` value never reaches Sieve or the mailbox. Shadow mode
+  never changes delivery, and non-external mail is not rejected: the covered
+  header is kept and no result headers are added. Uncovered reserved headers
+  are still removed.
 - Scanned mail gets these headers when Postfix grants add-header action, and
   only when change-header action was granted or no reserved header was
   present:
@@ -221,7 +227,9 @@ Behavior:
   to a valid result.
 - If a message exceeds `max_message_bytes`, buffering stops at the limit and
   the scan is skipped. External mail gets `X-MIMEFence-Status: unavailable`
-  and delivery continues.
+  and delivery continues. The DKIM-covered header rules above still apply:
+  enforce and quarantine modes still reject such mail, and shadow mode keeps
+  the covered header without adding result headers.
 - If too many sender-supplied `X-MIMEFence-*` headers arrive to track safely,
   delivery still continues, but no result headers are added. This keeps
   untracked forged headers from being mixed with a valid result.
@@ -384,25 +392,29 @@ older audit lines without `finding_details`, it falls back to `max_severity`:
 lines without it count as medium for a medium threshold and as
 `unknown_severity` for a high threshold. It never contains message content.
 
-## Sieve example (quarantine mode)
+## Sieve rule (quarantine mode)
 
-Quarantine mode keeps delivery and marks suspicious mail. A global Sieve rule
-can move it out of the inbox:
+Quarantine mode keeps delivery and marks suspicious mail. The optional global
+Sieve rule in `packaging/dovecot/mimefence-quarantine.sieve` moves it out of
+the inbox:
 
 ```sieve
 require ["fileinto", "mailbox"];
 
-if header :contains "X-MIMEFence-Decision" "quarantine" {
-    if header :contains "X-MIMEFence-Status" "suspicious" {
-        fileinto "Quarantine";
-        stop;
-    }
+if allof (
+    header :is "X-MIMEFence-Version" "1",
+    header :is "X-MIMEFence-Mode" "quarantine",
+    header :is "X-MIMEFence-Status" "suspicious",
+    header :is "X-MIMEFence-Decision" "quarantine"
+) {
+    fileinto :create "Quarantine";
+    stop;
 }
 ```
 
-Create the `Quarantine` mailbox first. The headers are only present when
-Postfix grants add-header action and no sender-supplied reserved header blocked
-them.
+The rule creates the `Quarantine` mailbox on first use. The headers are only
+present when Postfix grants add-header action and no sender-supplied reserved
+header blocked them. Install steps are in the comments of the packaged file.
 
 ## Continuous integration
 
@@ -438,6 +450,7 @@ internal/telemetry/      metrics and safe logging
 models/                  pinned model artefacts (separate licences)
 configs/                 example configuration
 packaging/systemd/       systemd unit, sysusers, tmpfiles and hardening
+packaging/dovecot/       optional Sieve quarantine rule
 testdata/                sanitized fixtures (benign, attacks, attachments)
 docs/                    design, plan, integration guides
 ```
