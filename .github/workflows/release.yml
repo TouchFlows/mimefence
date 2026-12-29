@@ -43,7 +43,7 @@ jobs:
           if systemctl is-enabled --quiet mimefence-milter.service; then echo "service is enabled"; exit 1; fi
       - name: Start the service and check its socket
         run: |
-          sudo -u mimefence -g postfix mimefence check --config /etc/mimefence/mimefence.json
+          sudo runuser -u mimefence -g postfix -- mimefence check --config /etc/mimefence/mimefence.json
           sudo systemctl start mimefence-milter.service || { sudo journalctl -u mimefence-milter.service --no-pager; exit 1; }
           sudo mimefence health
       - name: Reinstall keeps it running, purge removes it

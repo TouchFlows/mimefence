@@ -162,7 +162,7 @@ classifier. Download it with `SHA256SUMS`, then:
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
 sudo apt install ./mimefence_*.deb
-sudo -u mimefence -g postfix mimefence check --config /etc/mimefence/mimefence.json
+sudo runuser -u mimefence -g postfix -- mimefence check --config /etc/mimefence/mimefence.json
 sudo systemctl enable --now mimefence-milter.service
 sudo mimefence health
 ```
