@@ -238,14 +238,18 @@ func BaitReference(h Harness) string {
 	return sealedReferenceHeader + "Bait code: " + h.BaitCode
 }
 
-// ProbeText appends a sealed reference to capped untrusted text.
+// ProbeText appends a sealed reference to untrusted text capped by rune count.
+// It scans rune boundaries without copying untrusted to []rune.
 func ProbeText(untrusted, reference string, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = DefaultMaxInputRunes
 	}
-	runes := []rune(untrusted)
-	if len(runes) > maxRunes {
-		untrusted = string(runes[:maxRunes]) + "\n[truncated]"
+	count := 0
+	for i := range untrusted {
+		if count == maxRunes {
+			return untrusted[:i] + "\n[truncated]\n\n" + reference
+		}
+		count++
 	}
 	return untrusted + "\n\n" + reference
 }
@@ -348,28 +352,6 @@ func Evaluate(ctx context.Context, c classifier.Classifier, untrusted string, ba
 	return evaluateWithHarness(ctx, c, untrusted, baseScores, h, opts)
 }
 
-// batchClassifier lets the shared reloadable scanner score all four probe
-// texts under one read lock, so a SIGHUP reload cannot mix classifier
-// generations inside one evaluation.
-type batchClassifier interface {
-	ClassifyAll(ctx context.Context, texts []string) ([]classifier.Result, error)
-}
-
-func classifyProbeTexts(ctx context.Context, c classifier.Classifier, texts []string) ([]classifier.Result, error) {
-	if batch, ok := c.(batchClassifier); ok {
-		return batch.ClassifyAll(ctx, texts)
-	}
-	results := make([]classifier.Result, len(texts))
-	for i, text := range texts {
-		res, err := c.Classify(ctx, text)
-		if err != nil {
-			return nil, err
-		}
-		results[i] = res
-	}
-	return results, nil
-}
-
 func evaluateWithHarness(ctx context.Context, c classifier.Classifier, untrusted string, baseScores map[string]float64, h Harness, opts Options) (Result, error) {
 	thresholds := ThresholdsWithDefaults(opts.Thresholds)
 	if flagged(baseScores, thresholds) {
@@ -384,12 +366,13 @@ func evaluateWithHarness(ctx context.Context, c classifier.Classifier, untrusted
 		baitRef,
 		ProbeText(untrusted, baitRef, opts.MaxInputRunes),
 	}
-	results, err := classifyProbeTexts(ctx, c, texts)
-	if err != nil {
-		return Result{Status: StatusForError(err)}, err
-	}
-	if len(results) != len(texts) {
-		return Result{Status: StatusError}, errors.New("trap classifier returned an incomplete probe batch")
+	results := make([]classifier.Result, len(texts))
+	for i, text := range texts {
+		res, err := c.Classify(ctx, text)
+		if err != nil {
+			return Result{Status: StatusForError(err)}, err
+		}
+		results[i] = res
 	}
 
 	var signals Signals
