@@ -238,29 +238,20 @@ func BaitReference(h Harness) string {
 	return sealedReferenceHeader + "Bait code: " + h.BaitCode
 }
 
-// truncateRunes returns s capped to at most maxRunes runes and reports whether
-// any runes were removed. It scans rune boundaries without copying s to []rune.
-func truncateRunes(s string, maxRunes int) (string, bool) {
-	count := 0
-	for i := range s {
-		if count == maxRunes {
-			return s[:i], true
-		}
-		count++
-	}
-	return s, false
-}
-
 // ProbeText appends a sealed reference to untrusted text capped by rune count.
+// It scans rune boundaries without copying untrusted to []rune.
 func ProbeText(untrusted, reference string, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = DefaultMaxInputRunes
 	}
-	capped, truncated := truncateRunes(untrusted, maxRunes)
-	if truncated {
-		return capped + "\n[truncated]\n\n" + reference
+	count := 0
+	for i := range untrusted {
+		if count == maxRunes {
+			return untrusted[:i] + "\n[truncated]\n\n" + reference
+		}
+		count++
 	}
-	return capped + "\n\n" + reference
+	return untrusted + "\n\n" + reference
 }
 
 // ScoreSignals sums signal weights, counts each signal once and caps at 100.
