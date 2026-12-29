@@ -68,6 +68,7 @@ The result says what was found, where, and which rule matched. Shortened here:
 - [Install and run the Milter](docs/milter.md)
 - [Scan options and the optional classifier](docs/scan.md)
 - [Move from shadow to enforce](docs/report.md)
+- [All features and design principles](docs/features.md)
 - [Development notes](docs/development.md)
 
 ## Take part
