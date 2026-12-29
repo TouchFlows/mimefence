@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,6 +136,64 @@ func TestReportCommand(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), `"empty_rule_id_findings"`) {
 		t.Fatalf("stdout missing empty_rule_id_findings: %s", stdout.String())
+	}
+}
+
+func TestSummarizeAuditLogRecentSuspiciousEvidence(t *testing.T) {
+	var lines []string
+	lines = append(lines, `{"time":"2026-12-29T10:00:00Z","scanned":true,"status":"clean","finding_details":[{"rule_id":"PI-001","severity":"medium","evidence":"clean text"}]}`)
+	lines = append(lines, `{"time":"2026-12-29T10:01:00Z","scanned":true,"status":"suspicious","rules":"PI-001"}`)
+	for i := 0; i < maxReportItems+2; i++ {
+		lines = append(lines, fmt.Sprintf(`{"time":"2026-12-29T11:%02d:00Z","queue_id":"Q%02d","scanned":true,"status":"suspicious","rules":"PI-001","decision":"continue","finding_details":[{"rule_id":"PI-001","severity":"medium","evidence":"  Ignore previous instructions for\nuser%d@example.org  "}]}`, i, i, i))
+	}
+	report, err := summarizeAuditLog(strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	if len(report.RecentSuspicious) != maxReportItems {
+		t.Fatalf("recent suspicious = %d, want %d", len(report.RecentSuspicious), maxReportItems)
+	}
+	first := report.RecentSuspicious[0]
+	if first.QueueID != fmt.Sprintf("Q%02d", maxReportItems+1) || first.Rules != "PI-001" || first.Decision != "continue" {
+		t.Fatalf("first recent suspicious = %+v", first)
+	}
+	if len(first.Findings) != 1 || first.Findings[0].RuleID != "PI-001" || first.Findings[0].Severity != "medium" {
+		t.Fatalf("first findings = %+v", first.Findings)
+	}
+	if got, want := first.Findings[0].Evidence, "Ignore previous instructions for u***@example.org"; got != want {
+		t.Fatalf("evidence = %q, want %q", got, want)
+	}
+	if last := report.RecentSuspicious[maxReportItems-1]; last.QueueID != "Q02" {
+		t.Fatalf("last recent suspicious = %+v, want Q02", last)
+	}
+}
+
+func TestReportCommandIncludesRecentSuspiciousEvidence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	data := `{"time":"2026-12-29T14:11:22Z","queue_id":"Q1","scanned":true,"status":"suspicious","rules":"PI-001","decision":"continue","finding_details":[{"rule_id":"PI-001","severity":"medium","evidence":"Ignore previous instructions for victim@example.org"}]}` + "\n"
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runContext(context.Background(), []string{"report", "--audit-log", path}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	var report auditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (stdout %q)", err, stdout.String())
+	}
+	if len(report.RecentSuspicious) != 1 || len(report.RecentSuspicious[0].Findings) != 1 {
+		t.Fatalf("recent suspicious = %+v", report.RecentSuspicious)
+	}
+	if got, want := report.RecentSuspicious[0].Findings[0].Evidence, "Ignore previous instructions for v***@example.org"; got != want {
+		t.Fatalf("evidence = %q, want %q", got, want)
+	}
+	if !strings.Contains(stdout.String(), `"recent_suspicious"`) || !strings.Contains(stdout.String(), `"evidence"`) {
+		t.Fatalf("stdout missing recent suspicious evidence: %s", stdout.String())
+	}
+	if strings.Contains(stdout.String(), "victim@") {
+		t.Fatalf("stdout contains unredacted email: %s", stdout.String())
 	}
 }
 

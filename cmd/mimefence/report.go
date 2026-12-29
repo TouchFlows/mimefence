@@ -85,6 +85,24 @@ type reportSimulation struct {
 	DailyBlockTrend     []reportDailyBlock     `json:"daily_block_trend,omitempty"`
 }
 
+// reportFinding is one finding in a recent suspicious audit event, with its
+// redacted evidence excerpt.
+type reportFinding struct {
+	RuleID   string `json:"rule_id"`
+	Severity string `json:"severity,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
+}
+
+// reportSuspiciousEvent is a suspicious audit event with redacted evidence for
+// false-positive review. RecentSuspicious lists the newest such events first.
+type reportSuspiciousEvent struct {
+	Time     string          `json:"time,omitempty"`
+	QueueID  string          `json:"queue_id,omitempty"`
+	Rules    string          `json:"rules,omitempty"`
+	Decision string          `json:"decision,omitempty"`
+	Findings []reportFinding `json:"findings,omitempty"`
+}
+
 // auditReport summarizes an audit log to show the impact of switching from
 // shadow mode to an enforcing mode.
 type auditReport struct {
@@ -103,6 +121,7 @@ type auditReport struct {
 	ScoreRanges         map[string]scoreRange            `json:"score_ranges,omitempty"`
 	ScoreRangesByStatus map[string]map[string]scoreRange `json:"score_ranges_by_status,omitempty"`
 	TopRecipients       []countEntry                     `json:"top_recipients,omitempty"`
+	RecentSuspicious    []reportSuspiciousEvent          `json:"recent_suspicious,omitempty"`
 	Simulation          *reportSimulation                `json:"simulation,omitempty"`
 }
 
@@ -261,6 +280,7 @@ type auditAccumulator struct {
 	scoreRanges         map[string]scoreRange
 	scoreRangesByStatus map[string]map[string]scoreRange
 	recipients          map[string]int
+	recentSuspicious    []reportSuspiciousEvent
 	simulation          reportSimulation
 	blockRules          map[string]int
 	sweep               map[string]*simulationTally
@@ -356,6 +376,12 @@ func (a *auditAccumulator) add(r io.Reader) error {
 			a.clean++
 		case string(verdict.StatusSuspicious):
 			a.suspicious++
+			if event := suspiciousEventEvidence(e); len(event.Findings) > 0 {
+				a.recentSuspicious = append(a.recentSuspicious, event)
+				if len(a.recentSuspicious) > maxReportItems {
+					a.recentSuspicious = a.recentSuspicious[len(a.recentSuspicious)-maxReportItems:]
+				}
+			}
 			var day *reportDailyBlock
 			if hasTime && a.opts.simulate {
 				key := eventTime.UTC().Format("2006-01-02")
@@ -427,6 +453,29 @@ func (a *auditAccumulator) add(r io.Reader) error {
 	return sc.Err()
 }
 
+// suspiciousEventEvidence returns the findings of a suspicious audit event that
+// carry evidence. It redacts again so unredacted legacy lines are also safe.
+func suspiciousEventEvidence(e telemetry.AuditEvent) reportSuspiciousEvent {
+	event := reportSuspiciousEvent{
+		Time:     e.Time,
+		QueueID:  e.QueueID,
+		Rules:    e.Rules,
+		Decision: e.Decision,
+	}
+	for _, f := range e.FindingDetails {
+		evidence := telemetry.RedactEvidence(f.Evidence)
+		if evidence == "" {
+			continue
+		}
+		event.Findings = append(event.Findings, reportFinding{
+			RuleID:   f.RuleID,
+			Severity: f.Severity,
+			Evidence: evidence,
+		})
+	}
+	return event
+}
+
 func (a *auditAccumulator) report() auditReport {
 	report := auditReport{
 		Events:              a.events,
@@ -446,6 +495,13 @@ func (a *auditAccumulator) report() auditReport {
 	}
 	if len(a.scoreRangesByStatus) > 0 {
 		report.ScoreRangesByStatus = a.scoreRangesByStatus
+	}
+	if len(a.recentSuspicious) > 0 {
+		recent := make([]reportSuspiciousEvent, len(a.recentSuspicious))
+		for i, event := range a.recentSuspicious {
+			recent[len(a.recentSuspicious)-1-i] = event
+		}
+		report.RecentSuspicious = recent
 	}
 	if a.opts.simulate {
 		sim := a.simulation
