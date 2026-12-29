@@ -17,10 +17,11 @@ import (
 
 	"github.com/TouchFlows/mimefence/internal/policy"
 	"github.com/TouchFlows/mimefence/internal/telemetry"
+	"github.com/TouchFlows/mimefence/internal/trap"
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
-const reportUsage = "usage: mimefence report --audit-log path [--since time] [--until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
+const reportUsage = "usage: mimefence report --audit-log path [--config path] [--near-miss] [--since time] [--until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
 
 // countEntry is one ranked item in a report.
 type countEntry struct {
@@ -85,6 +86,28 @@ type reportSimulation struct {
 	DailyBlockTrend     []reportDailyBlock     `json:"daily_block_trend,omitempty"`
 }
 
+// reportNearMissOutput is the near-miss band volume for one classifier output.
+// The clean share counts clean scanned mail; the all share counts all scanned
+// mail. Shares are fractions from 0 to 1, or 0 when the denominator is 0.
+type reportNearMissOutput struct {
+	Output      string  `json:"output"`
+	CleanInBand int     `json:"clean_in_band"`
+	CleanScored int     `json:"clean_scored"`
+	CleanShare  float64 `json:"clean_share"`
+	AllInBand   int     `json:"all_in_band"`
+	AllScored   int     `json:"all_scored"`
+	AllShare    float64 `json:"all_share"`
+}
+
+// reportNearMiss shows how many scanned audit records fall in the trap band.
+// It needs only existing audit scores and config margins.
+type reportNearMiss struct {
+	AttackMargin  float64                `json:"attack_margin"`
+	HarmfulMargin float64                `json:"harmful_margin"`
+	Thresholds    map[string]float64     `json:"thresholds"`
+	Outputs       []reportNearMissOutput `json:"outputs"`
+}
+
 // auditReport summarizes an audit log to show the impact of switching from
 // shadow mode to an enforcing mode.
 type auditReport struct {
@@ -103,6 +126,7 @@ type auditReport struct {
 	ScoreRangesByStatus map[string]map[string]scoreRange `json:"score_ranges_by_status,omitempty"`
 	TopRecipients       []countEntry                     `json:"top_recipients,omitempty"`
 	Simulation          *reportSimulation                `json:"simulation,omitempty"`
+	NearMiss            *reportNearMiss                  `json:"near_miss,omitempty"`
 }
 
 type reportOptions struct {
@@ -112,6 +136,9 @@ type reportOptions struct {
 	candidateBlockRules [][]string
 	since               time.Time
 	until               time.Time
+	nearMiss            bool
+	thresholds          map[string]float64
+	band                trap.Band
 }
 
 // simulationThresholds is the fixed order of the threshold sweep.
@@ -152,6 +179,8 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	auditLogFlag := fs.String("audit-log", "", "path to the audit log file (JSON lines)")
+	configFlag := fs.String("config", "", "path to JSON config for near-miss thresholds and margins")
+	nearMissFlag := fs.Bool("near-miss", false, "include near-miss band volume from existing audit scores")
 	sinceFlag := fs.String("since", "", "include events at or after this time (RFC3339 or YYYY-MM-DD UTC)")
 	untilFlag := fs.String("until", "", "include events at or before this time (RFC3339 or YYYY-MM-DD UTC, end of day)")
 	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: selected minimum finding severity (medium or high); threshold_sweep always covers both")
@@ -172,6 +201,16 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	set := make(map[string]bool)
 	fs.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
 	var opts reportOptions
+	if set["near-miss"] {
+		opts.nearMiss = *nearMissFlag
+	}
+	cfg, err := loadConfig(*configFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "mimefence: report: %v\n", err)
+		return 2
+	}
+	opts.thresholds = cfg.Classifier.Thresholds
+	opts.band = cfg.Trap.Band
 	if set["since"] {
 		t, err := parseReportTime(*sinceFlag, false)
 		if err != nil {
@@ -244,6 +283,13 @@ func summarizeAuditLogWithOptions(r io.Reader, opts reportOptions) (auditReport,
 	return a.report(), nil
 }
 
+type nearMissTally struct {
+	cleanInBand int
+	cleanScored int
+	allInBand   int
+	allScored   int
+}
+
 // auditAccumulator gathers counts across one or more audit log readers.
 type auditAccumulator struct {
 	opts                reportOptions
@@ -264,6 +310,7 @@ type auditAccumulator struct {
 	sweep               map[string]*simulationTally
 	candidates          []*candidateTally
 	daily               map[string]*reportDailyBlock
+	nearMiss            map[string]*nearMissTally
 }
 
 func newAuditAccumulator(opts reportOptions) *auditAccumulator {
@@ -276,6 +323,12 @@ func newAuditAccumulator(opts reportOptions) *auditAccumulator {
 		recipients:          make(map[string]int),
 		blockRules:          make(map[string]int),
 		sweep:               make(map[string]*simulationTally, len(simulationThresholds)),
+	}
+	if opts.nearMiss {
+		a.nearMiss = make(map[string]*nearMissTally, len(trap.Outputs()))
+		for _, name := range trap.Outputs() {
+			a.nearMiss[name] = &nearMissTally{}
+		}
 	}
 	if opts.simulate {
 		a.simulation = reportSimulation{MinSeverity: opts.minSeverity, BlockRules: opts.blockRules}
@@ -310,6 +363,9 @@ func (a *auditAccumulator) add(r io.Reader) error {
 			a.malformed++
 			continue
 		}
+		if e.Event != "" && e.Event != "scan" {
+			continue
+		}
 		var eventTime time.Time
 		var hasTime bool
 		if a.opts.hasTimeFilter() || a.opts.simulate {
@@ -335,6 +391,25 @@ func (a *auditAccumulator) add(r io.Reader) error {
 			a.ruleCounts[id]++
 		}
 		addScoreRanges(a.scoreRanges, e.Scores)
+		if a.nearMiss != nil {
+			for _, name := range trap.Outputs() {
+				score, ok := e.Scores[name]
+				if !ok {
+					continue
+				}
+				tally := a.nearMiss[name]
+				tally.allScored++
+				if e.Status == string(verdict.StatusClean) {
+					tally.cleanScored++
+				}
+				if trap.InBandScore(name, score, a.opts.thresholds, a.opts.band) {
+					tally.allInBand++
+					if e.Status == string(verdict.StatusClean) {
+						tally.cleanInBand++
+					}
+				}
+			}
+		}
 		if e.Status != "" && len(e.Scores) > 0 {
 			statusRanges := a.scoreRangesByStatus[e.Status]
 			if statusRanges == nil {
@@ -474,7 +549,34 @@ func (a *auditAccumulator) report() auditReport {
 		}
 		report.Simulation = &sim
 	}
+	if a.opts.nearMiss {
+		nm := &reportNearMiss{
+			AttackMargin:  a.opts.band.Attack,
+			HarmfulMargin: a.opts.band.Harmful,
+			Thresholds:    trap.ThresholdsWithDefaults(a.opts.thresholds),
+		}
+		for _, name := range trap.Outputs() {
+			tally := a.nearMiss[name]
+			nm.Outputs = append(nm.Outputs, reportNearMissOutput{
+				Output:      name,
+				CleanInBand: tally.cleanInBand,
+				CleanScored: tally.cleanScored,
+				CleanShare:  share(tally.cleanInBand, tally.cleanScored),
+				AllInBand:   tally.allInBand,
+				AllScored:   tally.allScored,
+				AllShare:    share(tally.allInBand, tally.allScored),
+			})
+		}
+		report.NearMiss = nm
+	}
 	return report
+}
+
+func share(part, total int) float64 {
+	if total <= 0 {
+		return 0
+	}
+	return float64(part) / float64(total)
 }
 
 // summarizeAuditLogFiles reads the active audit log and its rotated siblings

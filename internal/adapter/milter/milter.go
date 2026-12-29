@@ -81,6 +81,19 @@ const (
 // or panic in the function is handled as unavailable by the adapter.
 type ScanFunc func(ctx context.Context, raw []byte) verdict.Verdict
 
+// PostScanEvent is one scanned external message passed to the optional
+// PostScan hook after the Milter response was flushed. Raw must not be
+// retained by the hook without making a copy.
+type PostScanEvent struct {
+	QueueID string
+	Raw     []byte
+	Verdict verdict.Verdict
+}
+
+// PostScanFunc observes a scanned message after the Milter response is sent.
+// It has no return value, so it cannot change the verdict, headers or decision.
+type PostScanFunc func(PostScanEvent)
+
 // Config controls the Milter server.
 type Config struct {
 	// Socket is the Unix socket path used by Run. Serve uses the listener it
@@ -130,6 +143,10 @@ type Config struct {
 	// callbacks must be safe for concurrent use: they are called from one
 	// goroutine per connection.
 	AuditLog func(telemetry.AuditEvent)
+	// PostScan is called after the Milter response was flushed for scanned
+	// external mail. Nil disables it. It is observational only and must not
+	// block: it runs after the response but still on the connection goroutine.
+	PostScan PostScanFunc
 }
 
 // Server is a Milter server.
@@ -863,8 +880,9 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	queueID := s.macros["i"]
 
 	var (
-		v       verdict.Verdict
-		elapsed time.Duration
+		v              verdict.Verdict
+		elapsed        time.Duration
+		rawForPostScan []byte
 	)
 	if scan {
 		if s.tooLarge {
@@ -874,6 +892,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			s.server.cfg.Logf("build raw message: %v", err)
 			v = verdict.Unavailable()
 		} else {
+			rawForPostScan = raw
 			start := time.Now()
 			v = s.scan(ctx, raw)
 			elapsed = time.Since(start)
@@ -1002,10 +1021,23 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	if err := s.flush(); err != nil {
 		return err
 	}
+	if scan && rawForPostScan != nil && s.server.cfg.PostScan != nil {
+		s.runPostScan(PostScanEvent{QueueID: queueID, Raw: rawForPostScan, Verdict: v})
+	}
 
 	s.resetMessage()
 	s.clearMessageMacros()
 	return nil
+}
+
+func (s *session) runPostScan(ev PostScanEvent) {
+	defer func() {
+		if r := recover(); r != nil {
+			// Log only the panic type: the value may contain message content.
+			s.server.cfg.Logf("post-scan hook panic (%T)", r)
+		}
+	}()
+	s.server.cfg.PostScan(ev)
 }
 
 // auditFindingDetails returns the unique rule ID and severity pairs for an
