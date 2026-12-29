@@ -11,6 +11,7 @@ import (
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
 	"github.com/TouchFlows/mimefence/internal/message"
+	"github.com/TouchFlows/mimefence/internal/telemetry"
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
@@ -67,12 +68,16 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 		if !known || !haveThreshold || out.Score < threshold {
 			continue
 		}
+		evidence := fmt.Sprintf("%s raw score %.3f >= %.3f (not a probability); chunk %d-%d", out.Name, out.Score, threshold, out.Chunk.Start, out.Chunk.End)
+		if snippet := classifierChunkSnippet(ex.ClassifierInput, out.Chunk); snippet != "" {
+			evidence += fmt.Sprintf("; snippet %q", snippet)
+		}
 		v.Findings = append(v.Findings, verdict.Finding{
 			RuleID:   ruleID,
 			Category: verdict.CategoryClassifier,
 			Severity: verdict.SeverityMedium,
 			Title:    title,
-			Evidence: fmt.Sprintf("%s raw score %.3f at or above raw threshold %.3f (not a probability); chunk %d-%d", out.Name, out.Score, threshold, out.Chunk.Start, out.Chunk.End),
+			Evidence: telemetry.RedactEvidence(evidence),
 			Location: verdict.Location{Part: "classifier"},
 		})
 		v.Status = verdict.StatusSuspicious
@@ -84,6 +89,25 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 		Chunks:  res.Chunks,
 	}
 	return v
+}
+
+// classifierSnippetRunes caps the classifier evidence snippet so the whole
+// redacted evidence string stays short enough for an audit finding.
+const classifierSnippetRunes = 32
+
+// classifierChunkSnippet returns a short redacted excerpt of the classifier
+// chunk. It uses the chunk text when present and falls back to the classifier
+// input rune offsets. Invalid offsets return no snippet.
+func classifierChunkSnippet(input string, chunk classifier.Chunk) string {
+	text := chunk.Text
+	if text == "" {
+		runes := []rune(input)
+		if chunk.Start < 0 || chunk.End > len(runes) || chunk.Start >= chunk.End {
+			return ""
+		}
+		text = string(runes[chunk.Start:chunk.End])
+	}
+	return telemetry.RedactEvidence(safeExcerpt(text, classifierSnippetRunes))
 }
 
 func classifierFinding(name string) (ruleID, title string, ok bool) {
