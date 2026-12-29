@@ -263,8 +263,11 @@ Install notes:
 - `ProtectHome=true` and `ProtectSystem=strict` make `/home`, `/root` and most of
   the filesystem read-only. Keep config and model paths under `/etc`, `/opt`,
   `/var/lib` or `/usr/local`, not under a home directory.
-- A host smoke-check script is included at `docs/smoke-signed-mail.sh` for the
-  signed-mail path.
+- `docs/smoke-signed-mail.sh` checks the signed-mail path on the host. It sends
+  signed test mail through port 25 and requires a valid DKIM result on arrival
+  (OpenDKIM), after MIMEFence (Amavis) and on the stored copy, unchanged
+  original headers and body, and delivery by Dovecot. It needs
+  `libmail-dkim-perl`, which Amavis already depends on.
 - `docs/install-onnx-host.sh` installs ONNX Runtime 1.30.0 and the
   Fortress-XS model files on the mail host. Run it as root after the binary is
   installed. It fails if the classifier cannot load.

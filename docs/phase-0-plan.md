@@ -73,13 +73,29 @@ optional build; chunking with overlap and offset mapping; bounded queue,
 concurrency and timeout; thresholds calibrated against benign and attack
 corpora. Raw model scores are not probabilities.
 
-### Phase 3: MTA integration (next)
+### Phase 3: MTA integration (live in shadow mode; signed-mail checks passed)
 
 Implement the adapter chosen in Phase 0; external inbound traffic only,
 using trusted Postfix service boundaries and never the `From:` domain or a
 sender-supplied `X-MIMEFence-*` header; verify DKIM/ARC, Amavis reinjection
 and Dovecot header propagation with signed test mail; deploy shadow mode
 only.
+
+Signed-mail result, ns3086, 28 Dec 2026 (`docs/smoke-signed-mail.sh`, run
+1798499000-745258, exit 0): three rsa-sha256 messages (clean, suspicious,
+forged `X-MIMEFence-Status`) sent through port 25 from 127.0.0.1.
+
+- DKIM: the original signature on all three stored copies still verifies;
+  original headers and body unchanged; no `ARC-*` header added.
+- Amavis: all three passed port 10024, and its own DKIM check, after MIMEFence
+  added its headers, is `pass`.
+- Dovecot: all three stored in INBOX with one set of `X-MIMEFence-*` headers.
+  The forged header was replaced by the real result.
+- Not shown: OpenDKIM logged no result for these three messages (cause not
+  established; it does log real inbound mail). It runs before MIMEFence, so
+  MIMEFence cannot affect it. Not tested live: mail from an outside server,
+  mail that already carries `ARC-*` headers, and delivery with the Milter
+  stopped (`FAIL_OPEN=1`).
 
 ### Phase 4: production observation
 
