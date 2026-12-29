@@ -117,13 +117,24 @@ type reportNearMissOutput struct {
 	AllShare    float64 `json:"all_share"`
 }
 
+// reportNearMissMessage is one message whose attack score falls in the
+// near-miss band. Time, queue ID and status match the audit record.
+type reportNearMissMessage struct {
+	Time        string  `json:"time,omitempty"`
+	QueueID     string  `json:"queue_id,omitempty"`
+	Status      string  `json:"status,omitempty"`
+	Findings    int     `json:"findings"`
+	AttackScore float64 `json:"attack_score"`
+}
+
 // reportNearMiss shows how many scanned audit records fall in the trap band.
 // It needs only existing audit scores and config margins.
 type reportNearMiss struct {
-	AttackMargin  float64                `json:"attack_margin"`
-	HarmfulMargin float64                `json:"harmful_margin"`
-	Thresholds    map[string]float64     `json:"thresholds"`
-	Outputs       []reportNearMissOutput `json:"outputs"`
+	AttackMargin   float64                 `json:"attack_margin"`
+	HarmfulMargin  float64                 `json:"harmful_margin"`
+	Thresholds     map[string]float64      `json:"thresholds"`
+	Outputs        []reportNearMissOutput  `json:"outputs"`
+	AttackMessages []reportNearMissMessage `json:"attack_messages,omitempty"`
 }
 
 // auditReport summarizes an audit log to show the impact of switching from
@@ -338,6 +349,7 @@ type auditAccumulator struct {
 	candidates          []*candidateTally
 	daily               map[string]*reportDailyBlock
 	nearMiss            map[string]*nearMissTally
+	nearMissAttack      []reportNearMissMessage
 }
 
 func newAuditAccumulator(opts reportOptions) *auditAccumulator {
@@ -439,6 +451,15 @@ func (a *auditAccumulator) add(r io.Reader) error {
 					tally.allInBand++
 					if e.Status == string(verdict.StatusClean) {
 						tally.cleanInBand++
+					}
+					if name == "attack" {
+						a.nearMissAttack = append(a.nearMissAttack, reportNearMissMessage{
+							Time:        e.Time,
+							QueueID:     e.QueueID,
+							Status:      e.Status,
+							Findings:    e.Findings,
+							AttackScore: score,
+						})
 					}
 				}
 			}
@@ -639,6 +660,7 @@ func (a *auditAccumulator) report() auditReport {
 				AllShare:    share(tally.allInBand, tally.allScored),
 			})
 		}
+		nm.AttackMessages = a.nearMissAttack
 		report.NearMiss = nm
 	}
 	return report

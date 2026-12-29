@@ -14,12 +14,12 @@ import (
 
 func TestSummarizeAuditLogNearMiss(t *testing.T) {
 	input := strings.Join([]string{
-		`{"scanned":true,"status":"clean","scores":{"attack":2.5}}`,
+		`{"time":"2026-12-29T09:48:02Z","queue_id":"Q-CLEAN","scanned":true,"status":"clean","findings":0,"scores":{"attack":2.5}}`,
 		`{"scanned":true,"status":"clean","scores":{"attack":1.0}}`,
 		`{"scanned":true,"status":"clean","scores":{"attack":2.7634}}`,
 		`{"scanned":true,"status":"clean","scores":{"harmful":0.8}}`,
-		`{"scanned":true,"status":"suspicious","rules":"CLF-001","scores":{"attack":2.0}}`,
-		`{"scanned":true,"status":"unavailable","scores":{"attack":2.0}}`,
+		`{"time":"2026-12-29T01:46:09Z","queue_id":"Q-SUSP","scanned":true,"status":"suspicious","findings":4,"rules":"CLF-001","scores":{"attack":2.0}}`,
+		`{"time":"2026-12-29T02:00:00Z","queue_id":"Q-UNAV","scanned":true,"status":"unavailable","findings":0,"scores":{"attack":2.0}}`,
 		`{"scanned":false,"status":"clean","scores":{"attack":2.0}}`,
 		`{"scanned":true,"status":"clean","scores":{"attack":"high"}}`,
 		`{"event":"trap","queue_id":"Q1","trap":{"mode":"shadow","status":"evaluated","score":10,"would_flag":false}}`,
@@ -51,6 +51,20 @@ func TestSummarizeAuditLogNearMiss(t *testing.T) {
 	}
 	if report.NearMiss.AttackMargin != 1.0 || report.NearMiss.HarmfulMargin != 0.5 {
 		t.Fatalf("margins = %+v", report.NearMiss)
+	}
+	msgs := report.NearMiss.AttackMessages
+	if len(msgs) != 3 {
+		t.Fatalf("attack messages = %+v", msgs)
+	}
+	want := []reportNearMissMessage{
+		{Time: "2026-12-29T09:48:02Z", QueueID: "Q-CLEAN", Status: "clean", Findings: 0, AttackScore: 2.5},
+		{Time: "2026-12-29T01:46:09Z", QueueID: "Q-SUSP", Status: "suspicious", Findings: 4, AttackScore: 2.0},
+		{Time: "2026-12-29T02:00:00Z", QueueID: "Q-UNAV", Status: "unavailable", Findings: 0, AttackScore: 2.0},
+	}
+	for i, w := range want {
+		if msgs[i] != w {
+			t.Fatalf("attack message %d = %+v, want %+v", i, msgs[i], w)
+		}
 	}
 }
 
@@ -95,6 +109,9 @@ func TestReportCommandNearMissUsesConfig(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), `"near_miss"`) {
 		t.Fatalf("stdout missing near_miss: %s", stdout.String())
+	}
+	if len(report.NearMiss.AttackMessages) != 1 || report.NearMiss.AttackMessages[0].AttackScore != 2.5 {
+		t.Fatalf("attack messages = %+v", report.NearMiss.AttackMessages)
 	}
 
 	stdout.Reset()
