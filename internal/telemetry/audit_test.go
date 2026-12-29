@@ -90,6 +90,19 @@ func TestFileLoggerReopens(t *testing.T) {
 	}
 }
 
+func TestRedactEvidence(t *testing.T) {
+	got := RedactEvidence("  ignore previous instructions for\nuser.name@example.org  ")
+	want := "ignore previous instructions for u***@example.org"
+	if got != want {
+		t.Fatalf("got = %q, want %q", got, want)
+	}
+	long := strings.Repeat("a", maxEvidenceRunes+10)
+	got = RedactEvidence(long)
+	if n := len([]rune(got)); n != maxEvidenceRunes+3 || !strings.HasSuffix(got, "...") {
+		t.Fatalf("long excerpt = %d runes %q", n, got)
+	}
+}
+
 func TestRedactRecipients(t *testing.T) {
 	got := RedactRecipients([]string{"user@example.org", "no-at", ""})
 	want := []string{"u***@example.org", "***", "***"}

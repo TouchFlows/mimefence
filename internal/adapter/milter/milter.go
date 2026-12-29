@@ -139,9 +139,10 @@ type Config struct {
 	// BlockRules limits blocking to these rule IDs. Empty allows all rules.
 	BlockRules []string
 	// AuditLog receives one structured audit record per handled message. Nil
-	// disables audit logging. Message content is never included. Custom
-	// callbacks must be safe for concurrent use: they are called from one
-	// goroutine per connection.
+	// disables audit logging. Message body content is not included; finding
+	// details carry only a short redacted evidence excerpt. Custom callbacks
+	// must be safe for concurrent use: they are called from one goroutine per
+	// connection.
 	AuditLog func(telemetry.AuditEvent)
 	// PostScan is called after the Milter response was flushed for scanned
 	// external mail. Nil disables it. It is observational only and must not
@@ -1008,6 +1009,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		event.Rules = policy.RuleList(v.Findings)
 		event.MaxSeverity = policy.MaxSeverity(v.Findings)
 		event.FindingDetails = auditFindingDetails(v.Findings)
+		event.Scripts = v.Scripts
 		if v.Classifier != nil && len(v.Classifier.Scores) > 0 {
 			event.Scores = make(map[string]float64, len(v.Classifier.Scores))
 			for name, score := range v.Classifier.Scores {
@@ -1041,21 +1043,30 @@ func (s *session) runPostScan(ev PostScanEvent) {
 }
 
 // auditFindingDetails returns the unique rule ID and severity pairs for an
-// audit event. The report simulation uses them to apply the per-finding block
-// check that the Milter uses.
+// audit event, with a short redacted evidence excerpt. The report simulation
+// uses the rule IDs and severities to apply the per-finding block check that
+// the Milter uses.
 func auditFindingDetails(findings []verdict.Finding) []telemetry.AuditFinding {
 	if len(findings) == 0 {
 		return nil
 	}
-	seen := make(map[telemetry.AuditFinding]bool, len(findings))
+	type key struct {
+		ruleID   string
+		severity string
+	}
+	index := make(map[key]int, len(findings))
 	out := make([]telemetry.AuditFinding, 0, len(findings))
 	for _, f := range findings {
-		d := telemetry.AuditFinding{RuleID: f.RuleID, Severity: string(f.Severity)}
-		if seen[d] {
+		k := key{ruleID: f.RuleID, severity: string(f.Severity)}
+		evidence := telemetry.RedactEvidence(f.Evidence)
+		if i, ok := index[k]; ok {
+			if out[i].Evidence == "" {
+				out[i].Evidence = evidence
+			}
 			continue
 		}
-		seen[d] = true
-		out = append(out, d)
+		index[k] = len(out)
+		out = append(out, telemetry.AuditFinding{RuleID: f.RuleID, Severity: string(f.Severity), Evidence: evidence})
 	}
 	return out
 }

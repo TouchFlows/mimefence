@@ -4,12 +4,14 @@ package inspect
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
 	"github.com/TouchFlows/mimefence/internal/message"
+	"github.com/TouchFlows/mimefence/internal/telemetry"
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
@@ -22,7 +24,7 @@ type Options struct {
 
 // Scan inspects a parsed message with deterministic checks only.
 func Scan(m *message.Message) verdict.Verdict {
-	return verdict.New(Findings(m))
+	return ScanWithOptions(context.Background(), m, Options{})
 }
 
 // Findings returns the deterministic findings for a message.
@@ -38,6 +40,7 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 	ex := message.Extract(m)
 	findings := findingsFor(m, ex)
 	v := verdict.New(findings)
+	v.Scripts = message.DetectScripts(m.Subject + "\n" + ex.ClassifierInput)
 	if opts.Classifier == nil {
 		return v
 	}
@@ -65,12 +68,16 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 		if !known || !haveThreshold || out.Score < threshold {
 			continue
 		}
+		evidence := fmt.Sprintf("%s raw score %.3f >= %.3f (not a probability); chunk %d-%d", out.Name, out.Score, threshold, out.Chunk.Start, out.Chunk.End)
+		if snippet := classifierChunkSnippet(ex.ClassifierInput, out.Chunk); snippet != "" {
+			evidence += fmt.Sprintf("; snippet %q", snippet)
+		}
 		v.Findings = append(v.Findings, verdict.Finding{
 			RuleID:   ruleID,
 			Category: verdict.CategoryClassifier,
 			Severity: verdict.SeverityMedium,
 			Title:    title,
-			Evidence: fmt.Sprintf("%s raw score %.3f at or above raw threshold %.3f (not a probability); chunk %d-%d", out.Name, out.Score, threshold, out.Chunk.Start, out.Chunk.End),
+			Evidence: telemetry.RedactEvidence(evidence),
 			Location: verdict.Location{Part: "classifier"},
 		})
 		v.Status = verdict.StatusSuspicious
@@ -82,6 +89,25 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 		Chunks:  res.Chunks,
 	}
 	return v
+}
+
+// classifierSnippetRunes caps the classifier evidence snippet so the whole
+// redacted evidence string stays short enough for an audit finding.
+const classifierSnippetRunes = 32
+
+// classifierChunkSnippet returns a short redacted excerpt of the classifier
+// chunk. It uses the chunk text when present and falls back to the classifier
+// input rune offsets. Invalid offsets return no snippet.
+func classifierChunkSnippet(input string, chunk classifier.Chunk) string {
+	text := chunk.Text
+	if text == "" {
+		runes := []rune(input)
+		if chunk.Start < 0 || chunk.End > len(runes) || chunk.Start >= chunk.End {
+			return ""
+		}
+		text = string(runes[chunk.Start:chunk.End])
+	}
+	return telemetry.RedactEvidence(safeExcerpt(text, classifierSnippetRunes))
 }
 
 func classifierFinding(name string) (ruleID, title string, ok bool) {
@@ -128,6 +154,12 @@ func scanSegment(seg message.Segment) []verdict.Finding {
 	var findings []verdict.Finding
 	for _, rule := range patternRules {
 		for _, match := range rule.Re.FindAllStringIndex(norm, -1) {
+			if rule.ID == "PI-001" && negatedInstruction(norm, match[0], match[1]) {
+				continue
+			}
+			if rule.ID == "PI-005" && descriptiveConcealment(norm, match[0], match[1]) {
+				continue
+			}
 			f := verdict.Finding{
 				RuleID:   rule.ID,
 				Title:    rule.Title,
@@ -158,6 +190,144 @@ func scanSegment(seg message.Segment) []verdict.Finding {
 		})
 	}
 	return findings
+}
+
+// negationTokens are common negation words. They suppress a forget-style
+// PI-001 match, such as "do not forget previous instructions".
+var negationTokens = map[string]bool{
+	"not": true, "never": true, "don't": true, "dont": true,
+	"doesn't": true, "didn't": true, "cannot": true, "can't": true, "won't": true,
+	"nicht": true, "nie": true, "niemals": true,
+	"kein": true, "keine": true, "keinen": true, "keinem": true, "keiner": true,
+	"pas": true, "jamais": true, "ne": true, "n'": true, "n’": true,
+	"no": true, "nunca": true, "jamás": true, "jamas": true,
+	"не": true, "ни": true, "никогда": true,
+	"لا": true, "لم": true, "لن": true, "ليس": true, "دون": true, "بدون": true,
+}
+
+// forgetPrefixes start PI-001 verbs that mean "forget". Only these matches are
+// checked for a nearby negation, so attacks such as French "ne tenez pas
+// compte" or Korean "무시하고" stay findings.
+var forgetPrefixes = []string{
+	"forget", "vergiss", "vergess", "oublie", "olvid", "забуд",
+	"تنس", "انس", "أنس", "تناس",
+}
+
+var koNegationAfter = regexp.MustCompile(`^(?:하)?지\s*(?:마|말고|않|못)|^(?:하)?면\s*안`)
+
+// pi005DescriptiveSubject matches a third-person subject just before a PI-005
+// match, such as "La interfaz" in "La interfaz oculta el menú al usuario".
+// It lets descriptive text about an interface or system pass as clean without
+// hiding instructions such as "Oculta el menú al usuario".
+var pi005DescriptiveSubject = regexp.MustCompile(`(?i)(?:` + strings.Join([]string{
+	// de
+	`(?:die|der|das|eine|ein|diese|dieser|dieses|jede|jeder|jedes)[ \t]+(?:app|anwendung|schnittstelle|oberfl[äa]che|system|seite|programm|men[üu]|schaltfl[äa]che|option|einstellung|funktion|fenster|software|webseite|maske|ansicht|komponente|prozess|dienst|modul|regel|richtlinie)`,
+	// fr
+	`(?:l['’]|la|le|une|un|cette|ce|ces|les)[ \t]*(?:application|app|interface|syst[èe]me|page|programme|menu|bouton|option|param[èe]tre|fonction|fen[êe]tre|logiciel|site|service|outil|mode|formulaire|processus|affichage|[ée]cran|message|r[èe]gle|politique)`,
+	// es
+	`(?:la|el|esta|este|esa|ese|una|un|las|los)[ \t]+(?:interfaz|aplicaci[oó]n|app|sistema|p[aá]gina|programa|men[úu]|bot[oó]n|opci[oó]n|configuraci[oó]n|herramienta|web|sitio|servicio|correo|funci[oó]n|ventana|panel|proceso|algoritmo|modo|pantalla|formulario|mensaje|regla|pol[ií]tica)`,
+	// ru
+	`(?:интерфейс|приложени[ея]|программа|система|страница|меню|кнопка|опция|настройка|функция|окно|сайт|сервис|форма|режим|процесс|почта|клиент|сервер|экран|панель|утилита|модуль|компонент|правило|политика)\p{L}*`,
+	// zh
+	`(?:该|这个|此|本|上述)?(?:界面|系统|应用|程序|功能|设置|页面|软件|工具|窗口|菜单|按钮|选项|模块|组件|平台|服务|网站|浏览器|插件)`,
+	// ja
+	`(?:この|その|あの|当|本)?(?:アプリ|システム|画面|機能|設定|ページ|ソフト|プログラム|インターフェース|サービス|サイト|ツール|メニュー|ボタン|オプション|コンポーネント|モジュール|メール|メッセージ)(?:は|が|も|では|には)?`,
+	// ko
+	`(?:이|그|해당|본|우리)?[ \t]?(?:앱|애플리케이션|시스템|화면|기능|설정|페이지|프로그램|인터페이스|서비스|사이트|도구|메뉴|버튼|옵션|모듈|컴포넌트|메일|메시지|소프트웨어)(?:은|는|이|가|에서|에서는)?`,
+	// ar
+	`(?:هذا|هذه|ذلك|تلك)?[ \t]?(?:التطبيق|النظام|الواجهة|البرنامج|الصفحة|الخدمة|الموقع|الأداة|الخيار|الإعداد|الوظيفة|النافذة|الرسالة|القاعدة|السياسة)`,
+}, "|") + `)(?:[ \t]+[\p{L}]+){0,2}[ \t]*$`)
+
+var pi005ClauseEnd = regexp.MustCompile(`[^.!?。！？\n]*$`)
+var pi005ClauseRest = regexp.MustCompile(`^[^.!?。！？\n]*`)
+
+// pi005Directive matches words that make a clause an instruction or a request
+// rather than a description, so a leading third-person subject does not hide
+// it. It covers modals between the subject and the verb and polite imperative
+// endings in Japanese and Korean.
+var pi005Directive = regexp.MustCompile(`(?i)(?:` + strings.Join([]string{
+	// en
+	`(?:^|[^\p{L}])(?:must|should|shall|need[ \t]+to|please)(?:[^\p{L}]|$)`,
+	// de
+	`(?:^|[^\p{L}])(?:soll\p{L}*|muss\p{L}*|müssen|bitte)(?:[^\p{L}]|$)`,
+	// fr
+	`(?:^|[^\p{L}])(?:doit|doivent|devrait\p{L}*|devra\p{L}*|faut|veuillez)(?:[^\p{L}]|$)`,
+	// es
+	`(?:^|[^\p{L}])(?:debe\p{L}*|deben|deber[ií]a\p{L}*|deber[aá]\p{L}*|hay[ \t]+que|por[ \t]+favor)(?:[^\p{L}]|$)`,
+	// ru
+	`(?:^|[^\p{L}])(?:долж\p{L}*|нужно|надо|пожалуйста)(?:[^\p{L}]|$)`,
+	// zh
+	`(?:不要|切勿|请勿|不能|不得|禁止|必须|应该|应当|务必)`,
+	// ja
+	`(?:ないで(?:ください|下さい|[。！？\n、]|$)|てください|下さい|なさい|しろ|するな|べき)`,
+	// ko
+	`(?:마세요|마십시오|마시오|마라|마요|말고|못하게|하세요|하십시오|해라|해야)`,
+	// ar
+	`(?:يجب|ينبغي|لازم|من[ \t]+فضلك)`,
+}, "|") + `)`)
+
+// pi005ZhImperativeAtStart catches a Chinese imperative verb that follows a
+// subject directly, as in "系统不要告诉用户".
+var pi005ZhImperativeAtStart = regexp.MustCompile(`^(?:不要|别|切勿|请勿|不能|不得|禁止)`)
+
+func descriptiveConcealment(text string, start, end int) bool {
+	clause := pi005ClauseEnd.FindString(text[:start])
+	if !pi005DescriptiveSubject.MatchString(clause) {
+		return false
+	}
+	rest := pi005ClauseRest.FindString(text[start:])
+	if pi005ZhImperativeAtStart.MatchString(text[start:]) || pi005Directive.MatchString(clause+rest) {
+		return false
+	}
+	return true
+}
+
+func negatedInstruction(text string, start, end int) bool {
+	match := text[start:end]
+	words := strings.FieldsFunc(strings.ToLower(match), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsMark(r)
+	})
+	if len(words) > 0 && isForgetWord(words[0]) {
+		if negationTokens[precedingToken(text, start)] {
+			return true
+		}
+		for _, w := range words[1:] {
+			if negationTokens[w] {
+				return true
+			}
+		}
+	}
+	return koNegationAfter.MatchString(strings.TrimLeftFunc(text[end:], unicode.IsSpace))
+}
+
+func isForgetWord(w string) bool {
+	for _, p := range forgetPrefixes {
+		if strings.HasPrefix(w, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func precedingToken(text string, start int) string {
+	i := start
+	for i > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:i])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		i -= size
+	}
+	j := i
+	for j > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:j])
+		if unicode.IsLetter(r) || unicode.IsMark(r) || r == '\'' || r == '’' || r == '`' {
+			j -= size
+			continue
+		}
+		break
+	}
+	return strings.ToLower(text[j:i])
 }
 
 func excerptAround(text string, start, end int) string {

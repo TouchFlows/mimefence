@@ -6,20 +6,18 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/htmlindex"
+	xunicode "golang.org/x/text/encoding/unicode"
 )
 
-// windows1252 maps the 0x80-0x9F range of Windows-1252 to Unicode.
-var windows1252 = [32]rune{
-	0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-	0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-	0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-	0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
-}
-
-// decodeCharset converts bytes in a common mail charset to UTF-8. It does not
-// use external tables: UTF-8, US-ASCII, ISO-8859-1 and Windows-1252 are
-// supported directly, and unknown labels fall back to UTF-8 when valid or
-// Windows-1252 otherwise.
+// decodeCharset converts bytes in a common mail charset to UTF-8. UTF-8,
+// US-ASCII, ISO-8859-1 and Windows-1252 are handled directly; all other known
+// labels are resolved by their WHATWG encoding, including UTF-16, Shift_JIS,
+// GBK, Big5, EUC-JP, EUC-KR and KOI8-R. Unknown labels fall back to UTF-8 when
+// valid or Windows-1252 otherwise.
 func decodeCharset(data []byte, charset string) string {
 	cs := strings.ToLower(strings.TrimSpace(charset))
 	switch cs {
@@ -28,35 +26,36 @@ func decodeCharset(data []byte, charset string) string {
 			return string(data)
 		}
 		// Mail often says us-ascii or nothing while carrying 8-bit text.
-		return decodeWindows1252(data)
+		return decodeWith(charmap.Windows1252.NewDecoder(), data)
+	case "utf-16", "utf16":
+		// UseBOM honours a leading BOM and otherwise decodes as little-endian.
+		return decodeWith(xunicode.UTF16(xunicode.LittleEndian, xunicode.UseBOM).NewDecoder(), data)
+	case "utf-16le", "utf16le":
+		return decodeWith(xunicode.UTF16(xunicode.LittleEndian, xunicode.IgnoreBOM).NewDecoder(), data)
+	case "utf-16be", "utf16be":
+		return decodeWith(xunicode.UTF16(xunicode.BigEndian, xunicode.IgnoreBOM).NewDecoder(), data)
 	case "iso-8859-1", "iso8859-1", "latin1", "latin-1", "iso_8859-1":
-		var b strings.Builder
-		b.Grow(len(data))
-		for _, c := range data {
-			b.WriteRune(rune(c))
-		}
-		return b.String()
+		return decodeWith(charmap.ISO8859_1.NewDecoder(), data)
 	case "windows-1252", "cp1252", "win-1252":
-		return decodeWindows1252(data)
-	default:
-		if utf8.Valid(data) {
-			return string(data)
-		}
-		return decodeWindows1252(data)
+		return decodeWith(charmap.Windows1252.NewDecoder(), data)
 	}
+	if enc, err := htmlindex.Get(cs); err == nil {
+		return decodeWith(enc.NewDecoder(), data)
+	}
+	if utf8.Valid(data) {
+		return string(data)
+	}
+	return decodeWith(charmap.Windows1252.NewDecoder(), data)
 }
 
-func decodeWindows1252(data []byte) string {
-	var b strings.Builder
-	b.Grow(len(data))
-	for _, c := range data {
-		if c >= 0x80 && c <= 0x9F {
-			b.WriteRune(windows1252[c-0x80])
-			continue
-		}
-		b.WriteRune(rune(c))
+// decodeWith decodes data with enc. Invalid input becomes the replacement
+// character, the same behaviour as the previous byte-table decoders.
+func decodeWith(dec *encoding.Decoder, data []byte) string {
+	out, err := dec.Bytes(data)
+	if err != nil {
+		return string(data)
 	}
-	return b.String()
+	return string(out)
 }
 
 // charsetReader adapts decodeCharset for mime.WordDecoder.
@@ -70,8 +69,8 @@ func charsetReader(charset string, input io.Reader) (io.Reader, error) {
 
 // Normalize prepares text for deterministic matching and classifier input.
 // It folds fullwidth ASCII, removes zero-width and other format characters,
-// removes variation selectors, collapses whitespace to single spaces and
-// trims. It keeps letter case.
+// removes variation selectors, strips Arabic diacritics and tatweel, collapses
+// whitespace to single spaces and trims. It keeps letter case.
 func Normalize(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -81,7 +80,7 @@ func Normalize(s string) string {
 		if r >= 0xFF01 && r <= 0xFF5E {
 			r -= 0xFEE0
 		}
-		if isFormatRemoved(r) {
+		if isFormatRemoved(r) || isArabicDiacritic(r) {
 			continue
 		}
 		if unicode.IsSpace(r) {
@@ -103,4 +102,14 @@ func isFormatRemoved(r rune) bool {
 		return true
 	}
 	return (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF)
+}
+
+// isArabicDiacritic reports vowel marks, Quranic marks and tatweel, which are
+// optional in normal text and can sit inside words that patterns must match.
+func isArabicDiacritic(r rune) bool {
+	return r == 0x0640 ||
+		(r >= 0x0610 && r <= 0x061A) ||
+		(r >= 0x064B && r <= 0x065F) ||
+		r == 0x0670 ||
+		(r >= 0x06D6 && r <= 0x06ED)
 }

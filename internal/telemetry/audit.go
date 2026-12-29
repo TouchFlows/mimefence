@@ -7,16 +7,20 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
-// AuditFinding is the rule ID and severity of one finding. It lets reports
-// simulate block rules on saved audit logs.
+// AuditFinding is the rule ID, severity and a short redacted evidence excerpt
+// of one finding. It lets reports simulate block rules on saved audit logs and
+// lets an operator review findings for false positives.
 type AuditFinding struct {
 	RuleID   string `json:"rule_id"`
 	Severity string `json:"severity,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // AuditTrap is the shadow trap result attached to a follow-up audit record.
@@ -34,7 +38,8 @@ type AuditTrap struct {
 }
 
 // AuditEvent is one structured record of a Milter scan decision. It contains
-// no message body or header values. Event is empty for the existing scan record
+// no message body; finding details may include a short redacted evidence
+// excerpt around the matched text. Event is empty for the existing scan record
 // and "trap" for a follow-up shadow trap record.
 type AuditEvent struct {
 	Time           string             `json:"time"`
@@ -50,6 +55,7 @@ type AuditEvent struct {
 	MaxSeverity    string             `json:"max_severity,omitempty"`
 	FindingDetails []AuditFinding     `json:"finding_details,omitempty"`
 	Scores         map[string]float64 `json:"scores,omitempty"`
+	Scripts        []string           `json:"scripts,omitempty"`
 	DurationMs     int64              `json:"duration_ms,omitempty"`
 	Decision       string             `json:"decision"`
 	HeadersAdded   bool               `json:"headers_added,omitempty"`
@@ -160,6 +166,33 @@ func (l *FileLogger) Close() error {
 	l.f = nil
 	l.enc = nil
 	return err
+}
+
+// maxEvidenceRunes bounds the evidence excerpt stored in an audit event.
+const maxEvidenceRunes = 120
+
+// evidenceEmail matches email-like tokens in a finding evidence excerpt.
+var evidenceEmail = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+
+// RedactEvidence collapses whitespace, redacts email-like tokens and caps the
+// excerpt at maxEvidenceRunes runes. It keeps the matched words so a reviewer
+// can tell a real attack from a false positive.
+func RedactEvidence(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = evidenceEmail.ReplaceAllStringFunc(s, redactEmail)
+	if utf8.RuneCountInString(s) <= maxEvidenceRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxEvidenceRunes]) + "..."
+}
+
+func redactEmail(addr string) string {
+	at := strings.LastIndexByte(addr, '@')
+	if at <= 0 {
+		return "***"
+	}
+	return addr[:1] + "***" + addr[at:]
 }
 
 // RedactRecipients hides the local part of each address. user@example.org
