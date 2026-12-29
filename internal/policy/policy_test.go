@@ -326,7 +326,8 @@ func TestRuleIDWarnings(t *testing.T) {
 		want string
 	}{
 		{"none", nil, ""},
-		{"known IDs", []string{"PI-001", " CLF-001 ", "UNI-TAG", "PI-009"}, ""},
+		{"known IDs", []string{"PI-001", " CLF-001 ", "UNI-TAG", "PI-009", "TRP-001"}, ""},
+		{"trap block rule", []string{"TRP-001"}, ""},
 		{"unknown", []string{"BAD-001"}, `unknown rule ID "BAD-001"`},
 		{"duplicate", []string{"PI-001", " PI-001 "}, `duplicate rule ID "PI-001"`},
 		{"unknown and duplicate in order", []string{"BAD-001", "BAD-001", "PI-002", "PI-002"}, `unknown rule ID "BAD-001"|duplicate rule ID "BAD-001"|duplicate rule ID "PI-002"`},

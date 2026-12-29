@@ -72,6 +72,7 @@ const (
 	maxPacketSize            = 1 << 20
 	maxReservedHeaders       = 64
 	maxReservedNames         = 16
+	maxDKIMSignedNames       = 64
 	// bodySpillThreshold is the buffered body size after which the body is
 	// moved to a temp file instead of staying in memory.
 	bodySpillThreshold = 1 << 20
@@ -80,6 +81,19 @@ const (
 // ScanFunc inspects one raw RFC 822 message. It returns a verdict; an error
 // or panic in the function is handled as unavailable by the adapter.
 type ScanFunc func(ctx context.Context, raw []byte) verdict.Verdict
+
+// PostScanEvent is one scanned external message passed to the optional
+// PostScan hook after the Milter response was flushed. Raw must not be
+// retained by the hook without making a copy.
+type PostScanEvent struct {
+	QueueID string
+	Raw     []byte
+	Verdict verdict.Verdict
+}
+
+// PostScanFunc observes a scanned message after the Milter response is sent.
+// It has no return value, so it cannot change the verdict, headers or decision.
+type PostScanFunc func(PostScanEvent)
 
 // Config controls the Milter server.
 type Config struct {
@@ -126,10 +140,15 @@ type Config struct {
 	// BlockRules limits blocking to these rule IDs. Empty allows all rules.
 	BlockRules []string
 	// AuditLog receives one structured audit record per handled message. Nil
-	// disables audit logging. Message content is never included. Custom
-	// callbacks must be safe for concurrent use: they are called from one
-	// goroutine per connection.
+	// disables audit logging. Message body content is not included; finding
+	// details carry only a short redacted evidence excerpt. Custom callbacks
+	// must be safe for concurrent use: they are called from one goroutine per
+	// connection.
 	AuditLog func(telemetry.AuditEvent)
+	// PostScan is called after the Milter response was flushed for scanned
+	// external mail. Nil disables it. It is observational only and must not
+	// block: it runs after the response but still on the connection goroutine.
+	PostScan PostScanFunc
 }
 
 // Server is a Milter server.
@@ -572,12 +591,13 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 
 func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	sess := &session{
-		server:   s,
-		conn:     conn,
-		r:        bufio.NewReaderSize(conn, 64*1024),
-		w:        bufio.NewWriterSize(conn, 64*1024),
-		macros:   make(map[string]string),
-		reserved: make(map[string]reservedHeader),
+		server:     s,
+		conn:       conn,
+		r:          bufio.NewReaderSize(conn, 64*1024),
+		w:          bufio.NewWriterSize(conn, 64*1024),
+		macros:     make(map[string]string),
+		reserved:   make(map[string]reservedHeader),
+		dkimSigned: make(map[string]bool),
 	}
 	defer sess.closeBodyFile()
 	if err := sess.run(ctx); err != nil && !isNormalClose(err) {
@@ -626,6 +646,7 @@ type session struct {
 	reserved         map[string]reservedHeader
 	reservedTracked  int
 	reservedOverflow bool
+	dkimSigned       map[string]bool
 	body             bytes.Buffer
 	bodyFile         *os.File
 	bodyFilePath     string
@@ -882,6 +903,9 @@ func (s *session) handleHeader(data []byte) {
 	if policy.IsMIMEFenceHeader(name) {
 		s.trackReserved(name)
 	}
+	if strings.EqualFold(strings.TrimSpace(name), "DKIM-Signature") {
+		s.trackDKIMSignature(value)
+	}
 	if s.tooLarge {
 		return
 	}
@@ -891,6 +915,32 @@ func (s *session) handleHeader(data []byte) {
 	}
 	s.headers = nil
 	s.body = bytes.Buffer{}
+}
+
+// trackDKIMSignature records the reserved header names listed in a
+// DKIM-Signature h= tag. Tracking works even after the message exceeds the
+// buffer limit and buffered headers are dropped, so enforce and quarantine
+// modes still reject a DKIM-covered spoofed reserved header on oversized mail.
+func (s *session) trackDKIMSignature(value string) {
+	if s.dkimSigned == nil {
+		s.dkimSigned = make(map[string]bool)
+	}
+	for _, tag := range strings.Split(value, ";") {
+		name, tagValue, ok := strings.Cut(tag, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(name), "h") {
+			continue
+		}
+		for _, entry := range strings.Split(tagValue, ":") {
+			entry = strings.ToLower(strings.Join(strings.Fields(entry), ""))
+			if !policy.IsMIMEFenceHeader(entry) {
+				continue
+			}
+			if len(s.dkimSigned) >= maxDKIMSignedNames {
+				return
+			}
+			s.dkimSigned[entry] = true
+		}
+	}
 }
 
 // trackReserved keeps only bounded per-name counts, so oversized messages with
@@ -935,8 +985,9 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	queueID := s.macros["i"]
 
 	var (
-		v       verdict.Verdict
-		elapsed time.Duration
+		v              verdict.Verdict
+		elapsed        time.Duration
+		rawForPostScan []byte
 	)
 	if scan {
 		if s.tooLarge {
@@ -946,6 +997,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 			s.server.cfg.Logf("build raw message: %v", err)
 			v = verdict.Unavailable()
 		} else {
+			rawForPostScan = raw
 			start := time.Now()
 			v = s.scan(ctx, raw)
 			elapsed = time.Since(start)
@@ -956,10 +1008,20 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	// Always remove sender-supplied reserved headers when the MTA allows it,
 	// even for mail that is not scanned. If removal is not possible, do not add
 	// our own headers: leaving a spoofed header next to a valid result is worse.
+	// A reserved header covered by a DKIM-Signature h= tag cannot be removed
+	// without breaking the signature. In enforce and quarantine modes, external
+	// mail with such a header is rejected, so a forged value never reaches Sieve
+	// or the mailbox. Shadow mode never changes delivery, and non-external mail
+	// is not rejected: the covered header is kept and no result headers are added.
 	canAdd := true
 	headersAdded := false
-	if s.actions&actionChangeHeaders != 0 {
-		dkimCovered := s.dkimCoveredReservedHeaders()
+	dkimCovered := s.dkimCoveredReservedHeaders()
+	rejectDKIMCovered := len(dkimCovered) > 0 &&
+		(mode == policy.ModeEnforce || mode == policy.ModeQuarantine)
+	if rejectDKIMCovered {
+		canAdd = false
+		s.server.cfg.Logf("rejecting external mail with sender-supplied %s header covered by DKIM signature", policy.HeaderPrefix)
+	} else if s.actions&actionChangeHeaders != 0 {
 		if err := s.writeDeleteReservedHeaders(dkimCovered); err != nil {
 			return err
 		}
@@ -979,7 +1041,9 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	// audit record agree with the actual Milter response.
 	tempfail := scan && v.Status == verdict.StatusUnavailable && rt.unavailableAction == policy.UnavailableTempfail
 	decision := policy.DecisionContinue
-	if scan {
+	if rejectDKIMCovered {
+		decision = policy.DecisionReject
+	} else if scan {
 		if tempfail {
 			decision = policy.DecisionTempfail
 		} else {
@@ -1050,6 +1114,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		event.Rules = policy.RuleList(v.Findings)
 		event.MaxSeverity = policy.MaxSeverity(v.Findings)
 		event.FindingDetails = auditFindingDetails(v.Findings)
+		event.Scripts = v.Scripts
 		if v.Classifier != nil && len(v.Classifier.Scores) > 0 {
 			event.Scores = make(map[string]float64, len(v.Classifier.Scores))
 			for name, score := range v.Classifier.Scores {
@@ -1063,28 +1128,50 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	if err := s.flush(); err != nil {
 		return err
 	}
+	if scan && rawForPostScan != nil && s.server.cfg.PostScan != nil {
+		s.runPostScan(PostScanEvent{QueueID: queueID, Raw: rawForPostScan, Verdict: v})
+	}
 
 	s.resetMessage()
 	s.clearMessageMacros()
 	return nil
 }
 
+func (s *session) runPostScan(ev PostScanEvent) {
+	defer func() {
+		if r := recover(); r != nil {
+			// Log only the panic type: the value may contain message content.
+			s.server.cfg.Logf("post-scan hook panic (%T)", r)
+		}
+	}()
+	s.server.cfg.PostScan(ev)
+}
+
 // auditFindingDetails returns the unique rule ID and severity pairs for an
-// audit event. The report simulation uses them to apply the per-finding block
-// check that the Milter uses.
+// audit event, with a short redacted evidence excerpt. The report simulation
+// uses the rule IDs and severities to apply the per-finding block check that
+// the Milter uses.
 func auditFindingDetails(findings []verdict.Finding) []telemetry.AuditFinding {
 	if len(findings) == 0 {
 		return nil
 	}
-	seen := make(map[telemetry.AuditFinding]bool, len(findings))
+	type key struct {
+		ruleID   string
+		severity string
+	}
+	index := make(map[key]int, len(findings))
 	out := make([]telemetry.AuditFinding, 0, len(findings))
 	for _, f := range findings {
-		d := telemetry.AuditFinding{RuleID: f.RuleID, Severity: string(f.Severity)}
-		if seen[d] {
+		k := key{ruleID: f.RuleID, severity: string(f.Severity)}
+		evidence := telemetry.RedactEvidence(f.Evidence)
+		if i, ok := index[k]; ok {
+			if out[i].Evidence == "" {
+				out[i].Evidence = evidence
+			}
 			continue
 		}
-		seen[d] = true
-		out = append(out, d)
+		index[k] = len(out)
+		out = append(out, telemetry.AuditFinding{RuleID: f.RuleID, Severity: string(f.Severity), Evidence: evidence})
 	}
 	return out
 }
@@ -1093,27 +1180,9 @@ func auditFindingDetails(findings []verdict.Finding) []telemetry.AuditFinding {
 // DKIM-Signature header lists in its h= tag. Deleting such a header would
 // invalidate the signature.
 func (s *session) dkimCoveredReservedHeaders() map[string]bool {
-	signed := make(map[string]bool)
-	for _, h := range s.headers {
-		if !strings.EqualFold(strings.TrimSpace(h.name), "DKIM-Signature") {
-			continue
-		}
-		for _, tag := range strings.Split(h.value, ";") {
-			name, value, ok := strings.Cut(tag, "=")
-			if !ok || !strings.EqualFold(strings.TrimSpace(name), "h") {
-				continue
-			}
-			for _, entry := range strings.Split(value, ":") {
-				entry = strings.ToLower(strings.Join(strings.Fields(entry), ""))
-				if entry != "" {
-					signed[entry] = true
-				}
-			}
-		}
-	}
 	covered := make(map[string]bool)
 	for key := range s.reserved {
-		if signed[strings.ToLower(strings.TrimSpace(key))] {
+		if s.dkimSigned[strings.ToLower(strings.TrimSpace(key))] {
 			covered[key] = true
 		}
 	}
@@ -1226,7 +1295,8 @@ func (s *session) resetMessage() {
 	s.reserved = make(map[string]reservedHeader)
 	s.reservedTracked = 0
 	s.reservedOverflow = false
-	s.body = bytes.Buffer{}
+	s.dkimSigned = make(map[string]bool)
+	s.body.Reset()
 	s.closeBodyFile()
 	s.buffered = 0
 	s.tooLarge = false

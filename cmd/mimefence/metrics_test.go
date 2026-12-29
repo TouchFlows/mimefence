@@ -6,8 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TouchFlows/mimefence/internal/adapter/milter"
+	"github.com/TouchFlows/mimefence/internal/trap"
+	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
 func TestWriteMetrics(t *testing.T) {
@@ -37,8 +40,28 @@ func TestWriteMetrics(t *testing.T) {
 			{Mode: "shadow", Decision: "continue", Count: 3},
 		},
 	}
+	trapSnap := trap.MetricsSnapshot{
+		Evaluated:          3,
+		Skipped:            1,
+		Timeout:            1,
+		Error:              1,
+		QueueFull:          2,
+		CanaryLabelChanges: 2,
+		BaitLabelChanges:   1,
+		WouldFlagMedium:    1,
+		WouldFlagHigh:      1,
+		LatencyCount:       5,
+		LatencySumMs:       1065,
+		LatencyBuckets: []trap.LatencyBucket{
+			{UpperBoundMs: 10, Count: 1},
+			{UpperBoundMs: 50, Count: 0},
+			{UpperBoundMs: 100, Count: 1},
+			{UpperBoundMs: 1000, Count: 2},
+			{UpperBoundMs: 5000, Count: 1},
+		},
+	}
 	var b strings.Builder
-	writeMetrics(&b, m)
+	writeMetrics(&b, m, trapSnap)
 	out := b.String()
 	for _, want := range []string{
 		"mimefence_milter_scans_total 4\n",
@@ -55,6 +78,21 @@ func TestWriteMetrics(t *testing.T) {
 		`mimefence_milter_rule_matches_total{mode="shadow",rule="PI-001"} 2` + "\n",
 		`mimefence_milter_decisions_total{mode="enforce",decision="reject"} 1` + "\n",
 		`mimefence_milter_decisions_total{mode="shadow",decision="continue"} 3` + "\n",
+		"mimefence_trap_outcomes_total{status=\"evaluated\"} 3\n",
+		"mimefence_trap_outcomes_total{status=\"skipped\"} 1\n",
+		"mimefence_trap_outcomes_total{status=\"timeout\"} 1\n",
+		"mimefence_trap_outcomes_total{status=\"error\"} 1\n",
+		"mimefence_trap_outcomes_total{status=\"queue_full\"} 2\n",
+		"mimefence_trap_label_changes_total{signal=\"canary\"} 2\n",
+		"mimefence_trap_label_changes_total{signal=\"bait\"} 1\n",
+		"mimefence_trap_would_flag_total{severity=\"medium\"} 1\n",
+		"mimefence_trap_would_flag_total{severity=\"high\"} 1\n",
+		"mimefence_trap_latency_ms_bucket{le=\"10\"} 1\n",
+		"mimefence_trap_latency_ms_bucket{le=\"100\"} 2\n",
+		"mimefence_trap_latency_ms_bucket{le=\"1000\"} 4\n",
+		"mimefence_trap_latency_ms_bucket{le=\"5000\"} 5\n",
+		"mimefence_trap_latency_ms_sum 1065\n",
+		"mimefence_trap_latency_ms_count 5\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("metrics output missing %q:\n%s", want, out)
@@ -68,7 +106,7 @@ func TestWriteMetricsEscapesLabels(t *testing.T) {
 		Decisions:   []milter.DecisionCount{{Mode: "shadow", Decision: "continue", Count: 1}},
 	}
 	var b strings.Builder
-	writeMetrics(&b, m)
+	writeMetrics(&b, m, trap.MetricsSnapshot{})
 	out := b.String()
 	for _, want := range []string{
 		`mimefence_milter_rule_matches_total{mode="sh\\adow",rule="PI-\"1\"\n"} 1` + "\n",
@@ -85,9 +123,16 @@ func TestMetricsHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tm := trap.NewMetrics()
+	tm.Record(trap.Result{
+		Status:        trap.StatusEvaluated,
+		Signals:       []string{trap.SignalCanaryLabelChange},
+		WouldFlag:     true,
+		WouldSeverity: verdict.SeverityMedium,
+	}, 42*time.Millisecond)
 	req := httptest.NewRequest("GET", "/metrics", nil)
 	rec := httptest.NewRecorder()
-	newMetricsHandler(srv).ServeHTTP(rec, req)
+	newMetricsHandler(srv, tm).ServeHTTP(rec, req)
 	resp := rec.Result()
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -97,8 +142,18 @@ func TestMetricsHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "mimefence_milter_scans_total 0") {
-		t.Fatalf("body = %q", string(body))
+	out := string(body)
+	for _, want := range []string{
+		"mimefence_milter_scans_total 0",
+		"mimefence_trap_outcomes_total{status=\"evaluated\"} 1",
+		"mimefence_trap_label_changes_total{signal=\"canary\"} 1",
+		"mimefence_trap_would_flag_total{severity=\"medium\"} 1",
+		"mimefence_trap_latency_ms_sum 42",
+		"mimefence_trap_latency_ms_count 1",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("body missing %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -107,7 +162,7 @@ func TestMetricsServerApplyMovesAndKeepsOldOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms := newMetricsServer(srv, nil)
+	ms := newMetricsServer(srv, trap.NewMetrics(), nil)
 	t.Cleanup(ms.Close)
 	addrA := freeTCPAddr(t)
 	addrB := freeTCPAddr(t)
@@ -152,7 +207,7 @@ func TestMetricsHTTPServerTimeouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpSrv := newMetricsHTTPServer("127.0.0.1:0", srv)
+	httpSrv := newMetricsHTTPServer("127.0.0.1:0", srv, trap.NewMetrics())
 	if httpSrv.Addr != "127.0.0.1:0" || httpSrv.Handler == nil {
 		t.Fatalf("server = %+v", httpSrv)
 	}

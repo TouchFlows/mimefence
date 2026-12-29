@@ -25,6 +25,12 @@ var realScan = Scanner(inspect.Options{})
 
 func startTestServer(t *testing.T, cfg Config) string {
 	t.Helper()
+	_, sock := startTestServerWithServer(t, cfg)
+	return sock
+}
+
+func startTestServerWithServer(t *testing.T, cfg Config) (*Server, string) {
+	t.Helper()
 	if cfg.Scan == nil {
 		cfg.Scan = func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) }
 	}
@@ -48,7 +54,7 @@ func startTestServer(t *testing.T, cfg Config) string {
 			t.Error("milter server did not stop")
 		}
 	})
-	return sock
+	return srv, sock
 }
 
 type testClient struct {
@@ -482,22 +488,77 @@ func TestSenderSuppliedHeadersReplaced(t *testing.T) {
 	}
 }
 
-func TestDKIMCoveredReservedHeaderKept(t *testing.T) {
-	sock := startTestServer(t, Config{Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) }})
+func TestDKIMCoveredReservedHeaderRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		mode string
+		v    verdict.Verdict
+	}{
+		{"enforce clean", policy.ModeEnforce, verdict.New(nil)},
+		{"enforce suspicious", policy.ModeEnforce, verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityHigh}})},
+		{"quarantine clean", policy.ModeQuarantine, verdict.New(nil)},
+		{"quarantine suspicious", policy.ModeQuarantine, verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityHigh}})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sock := startTestServer(t, Config{Mode: tc.mode, Scan: func(context.Context, []byte) verdict.Verdict { return tc.v }})
+			c := newTestClient(t, sock)
+			responses := c.message("25", "", []testHeader{
+				{"From", "sender@example.org"},
+				{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel; h=from:to:subject; bh=abc; b=first"},
+				{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel2;\r\n h=from : \r\n\tX-MIMEFence-Status : X-MIMEFence-Custom; bh=abc; b=second"},
+				{"Content-Type", "text/plain"},
+				{"X-MIMEFence-Status", "forged"},
+				{"X-MIMEFence-Custom", "forged too"},
+				{"X-MIMEFence-Rules", "FAKE-001"},
+			}, []byte("Hello"), 1)
+
+			if chg := changes(responses); len(chg) != 0 {
+				t.Fatalf("reserved header changes = %+v, want none on reject", chg)
+			}
+			if adds := addedMap(responses); len(adds) != 0 {
+				t.Fatalf("result headers added next to DKIM-covered header: %+v", adds)
+			}
+			if responses[len(responses)-1].cmd != respReject {
+				t.Fatalf("last response = %+v, want reject", responses[len(responses)-1])
+			}
+		})
+	}
+}
+
+func TestDKIMCoveredReservedHeaderShadowKept(t *testing.T) {
+	sock := startTestServer(t, Config{Mode: policy.ModeShadow, Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) }})
 	c := newTestClient(t, sock)
 	responses := c.message("25", "", []testHeader{
 		{"From", "sender@example.org"},
-		{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel; h=from:to:subject; bh=abc; b=first"},
-		{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel2;\r\n h=from : \r\n\tX-MIMEFence-Status : X-MIMEFence-Custom; bh=abc; b=second"},
+		{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel; h=from:to:subject:X-MIMEFence-Status; bh=abc; b=def"},
 		{"Content-Type", "text/plain"},
 		{"X-MIMEFence-Status", "forged"},
-		{"X-MIMEFence-Custom", "forged too"},
-		{"X-MIMEFence-Rules", "FAKE-001"},
 	}, []byte("Hello"), 1)
 
-	chg := changes(responses)
-	if len(chg) != 1 || !strings.EqualFold(chg[0].name, policy.HeaderRulesName) || chg[0].value != "" {
-		t.Fatalf("reserved header changes = %+v, want only uncovered rules header deleted", chg)
+	if chg := changes(responses); len(chg) != 0 {
+		t.Fatalf("reserved header changes = %+v, want none for DKIM-covered header", chg)
+	}
+	if adds := addedMap(responses); len(adds) != 0 {
+		t.Fatalf("result headers added next to DKIM-covered header: %+v", adds)
+	}
+	if responses[len(responses)-1].cmd != respContinue {
+		t.Fatalf("last response = %+v, want continue in shadow mode", responses[len(responses)-1])
+	}
+}
+
+func TestDKIMCoveredReservedHeaderNonExternalKept(t *testing.T) {
+	sock := startTestServer(t, Config{Mode: policy.ModeEnforce, Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) }})
+	c := newTestClient(t, sock)
+	responses := c.message("587", "", []testHeader{
+		{"From", "sender@example.org"},
+		{"DKIM-Signature", "v=1; a=rsa-sha256; d=example.org; s=sel; h=from:to:subject:X-MIMEFence-Status; bh=abc; b=def"},
+		{"Content-Type", "text/plain"},
+		{"X-MIMEFence-Status", "forged"},
+	}, []byte("Hello"), 1)
+
+	if chg := changes(responses); len(chg) != 0 {
+		t.Fatalf("reserved header changes = %+v, want none for DKIM-covered header", chg)
 	}
 	if adds := addedMap(responses); len(adds) != 0 {
 		t.Fatalf("result headers added next to DKIM-covered header: %+v", adds)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TouchFlows/mimefence/internal/adapter/milter"
+	"github.com/TouchFlows/mimefence/internal/trap"
 )
 
 // metricsServer owns the optional metrics HTTP listener. SIGHUP can move it to
@@ -19,24 +20,25 @@ import (
 type metricsServer struct {
 	mu   sync.Mutex
 	srv  *milter.Server
+	trap *trap.Metrics
 	logf func(format string, args ...any)
 	addr string
 	http *http.Server
 }
 
-func newMetricsServer(srv *milter.Server, logf func(format string, args ...any)) *metricsServer {
+func newMetricsServer(srv *milter.Server, trapMetrics *trap.Metrics, logf func(format string, args ...any)) *metricsServer {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &metricsServer{srv: srv, logf: logf}
+	return &metricsServer{srv: srv, trap: trapMetrics, logf: logf}
 }
 
 // newMetricsHTTPServer builds the metrics HTTP server with bounded read and
 // write timeouts so a slow client cannot hold a connection open.
-func newMetricsHTTPServer(addr string, srv *milter.Server) *http.Server {
+func newMetricsHTTPServer(addr string, srv *milter.Server, trapMetrics *trap.Metrics) *http.Server {
 	return &http.Server{
 		Addr:              addr,
-		Handler:           newMetricsHandler(srv),
+		Handler:           newMetricsHandler(srv, trapMetrics),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -66,7 +68,7 @@ func (m *metricsServer) Apply(addr string) error {
 	if err != nil {
 		return err
 	}
-	hs := newMetricsHTTPServer("", m.srv)
+	hs := newMetricsHTTPServer("", m.srv, m.trap)
 	old := m.http
 	m.http = hs
 	m.addr = addr
@@ -92,18 +94,18 @@ func (m *metricsServer) Close() {
 	m.addr = ""
 }
 
-// newMetricsHandler serves the Milter counters and scan-duration histogram in
-// the Prometheus text format at /metrics.
-func newMetricsHandler(srv *milter.Server) http.Handler {
+// newMetricsHandler serves the Milter and trap metrics in the Prometheus text
+// format at /metrics.
+func newMetricsHandler(srv *milter.Server, trapMetrics *trap.Metrics) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		writeMetrics(w, srv.Metrics())
+		writeMetrics(w, srv.Metrics(), trapMetrics.Snapshot())
 	})
 	return mux
 }
 
-func writeMetrics(w io.Writer, m milter.Metrics) {
+func writeMetrics(w io.Writer, m milter.Metrics, t trap.MetricsSnapshot) {
 	counter := func(name, help string, value uint64) {
 		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s counter\n%s %d\n", name, help, name, name, value)
 	}
@@ -136,6 +138,37 @@ func writeMetrics(w io.Writer, m milter.Metrics) {
 	for _, c := range m.Decisions {
 		fmt.Fprintf(w, "mimefence_milter_decisions_total{mode=\"%s\",decision=\"%s\"} %d\n", promLabelValue(c.Mode), promLabelValue(c.Decision), c.Count)
 	}
+	fmt.Fprint(w, "# HELP mimefence_trap_outcomes_total Shadow trap outcomes by status.\n# TYPE mimefence_trap_outcomes_total counter\n")
+	for _, item := range []struct {
+		status string
+		value  uint64
+	}{
+		{trap.StatusEvaluated, t.Evaluated},
+		{trap.StatusSkipped, t.Skipped},
+		{trap.StatusTimeout, t.Timeout},
+		{trap.StatusError, t.Error},
+		{trap.StatusQueueFull, t.QueueFull},
+	} {
+		fmt.Fprintf(w, "mimefence_trap_outcomes_total{status=%q} %d\n", item.status, item.value)
+	}
+	fmt.Fprint(w, "# HELP mimefence_trap_label_changes_total Shadow trap label changes by signal.\n# TYPE mimefence_trap_label_changes_total counter\n")
+	fmt.Fprintf(w, "mimefence_trap_label_changes_total{signal=\"canary\"} %d\n", t.CanaryLabelChanges)
+	fmt.Fprintf(w, "mimefence_trap_label_changes_total{signal=\"bait\"} %d\n", t.BaitLabelChanges)
+	fmt.Fprint(w, "# HELP mimefence_trap_would_flag_total Shadow trap would-flag results by severity.\n# TYPE mimefence_trap_would_flag_total counter\n")
+	fmt.Fprintf(w, "mimefence_trap_would_flag_total{severity=\"medium\"} %d\n", t.WouldFlagMedium)
+	fmt.Fprintf(w, "mimefence_trap_would_flag_total{severity=\"high\"} %d\n", t.WouldFlagHigh)
+	fmt.Fprint(w, "# HELP mimefence_trap_latency_ms Shadow trap probe latency in milliseconds.\n# TYPE mimefence_trap_latency_ms histogram\n")
+	cumulative = 0
+	for _, b := range t.LatencyBuckets {
+		cumulative += b.Count
+		le := "+Inf"
+		if !math.IsInf(b.UpperBoundMs, 1) {
+			le = strconv.FormatFloat(b.UpperBoundMs, 'f', -1, 64)
+		}
+		fmt.Fprintf(w, "mimefence_trap_latency_ms_bucket{le=%q} %d\n", le, cumulative)
+	}
+	fmt.Fprintf(w, "mimefence_trap_latency_ms_sum %d\n", t.LatencySumMs)
+	fmt.Fprintf(w, "mimefence_trap_latency_ms_count %d\n", t.LatencyCount)
 }
 
 var promLabelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)

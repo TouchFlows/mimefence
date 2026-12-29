@@ -16,6 +16,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/adapter/milter"
 	"github.com/TouchFlows/mimefence/internal/policy"
 	"github.com/TouchFlows/mimefence/internal/telemetry"
+	"github.com/TouchFlows/mimefence/internal/trap"
 )
 
 const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--connection-timeout duration] [--unavailable-action continue|tempfail] [--audit-log path] [--audit-redact-recipients] [--metrics-addr addr] [--block-min-severity medium|high] [--block-rules ids] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
@@ -96,12 +97,16 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mimefence: milter mode must be shadow, enforce or quarantine, got %q\n", cfg.Milter.Mode)
 		return 2
 	}
-	opts, closer, err := resolveScanner(cfg, fs, scanF, true)
+	resolved, err := resolveScanner(cfg, fs, scanF, true)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
 		return 2
 	}
-	scans := newReloadableScanner(milter.Scanner(opts), closer)
+	opts := resolved.opts
+	activeClassifier := resolved.classifier
+	activeThresholds := opts.Thresholds
+	gen := newClassifierGeneration(activeClassifier, resolved.closer, resolved.model)
+	scans := newReloadableScanner(milter.Scanner(opts), gen)
 	defer func() { _ = scans.Close() }()
 	scanTimeout, err := time.ParseDuration(cfg.Milter.ScanTimeout)
 	if err != nil {
@@ -215,6 +220,19 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	defer func() { _ = audit.Close() }()
 
+	shadows := &reloadableShadow{}
+	trapMetrics := trap.NewMetrics()
+	initialShadow, err := newTrapShadow(cfg, activeClassifier, activeThresholds, trapMetrics, audit.Log)
+	if err != nil {
+		fmt.Fprintf(stderr, "mimefence: trap: %v\n", err)
+		return 2
+	}
+	if err := shadows.Replace(initialShadow); err != nil {
+		fmt.Fprintf(stderr, "mimefence: trap: %v\n", err)
+		return 2
+	}
+	defer shadows.Close()
+
 	srv, err := milter.New(milter.Config{
 		Socket: cfg.Milter.Socket,
 		Mode:   cfg.Milter.Mode,
@@ -243,6 +261,9 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		},
 		Logf:     logger.Printf,
 		AuditLog: audit.Log,
+		PostScan: func(ev milter.PostScanEvent) {
+			shadows.Enqueue(ev.QueueID, ev.Raw, ev.Verdict)
+		},
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
@@ -335,8 +356,9 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 				logger.Printf("reloaded config from %s", *scanF.configPath)
 			}
 		}
-		if swapped, err := reloadClassifier(scans, fresh, fs, scanF); err != nil {
-			if swapped {
+		newCl, classifierSwapped, err := reloadClassifier(scans, fresh, fs, scanF)
+		if err != nil {
+			if classifierSwapped {
 				logger.Printf("reload classifier: close old classifier: %v", err)
 			} else {
 				logger.Printf("reload classifier: %v", err)
@@ -344,8 +366,18 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		} else {
 			logger.Printf("reloaded classifier from %s", *scanF.configPath)
 		}
+		activeClassifier, activeThresholds = classifierAfterReload(activeClassifier, activeThresholds, newCl, classifierSwapped, fresh.Classifier.Thresholds)
+		if swapped, err := reloadTrapShadow(shadows, fresh, activeClassifier, activeThresholds, trapMetrics, audit.Log); err != nil {
+			if swapped {
+				logger.Printf("reload trap: close old shadow worker: %v", err)
+			} else {
+				logger.Printf("reload trap: %v", err)
+			}
+		} else {
+			logger.Printf("reloaded trap from %s", *scanF.configPath)
+		}
 	}
-	metrics := newMetricsServer(srv, logger.Printf)
+	metrics := newMetricsServer(srv, trapMetrics, logger.Printf)
 	defer metrics.Close()
 	if err := metrics.Apply(cfg.Milter.MetricsAddr); err != nil {
 		logger.Printf("metrics server: %v", err)

@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
 	"github.com/TouchFlows/mimefence/internal/policy"
+	"github.com/TouchFlows/mimefence/internal/trap"
 )
 
 // Config is the top-level JSON configuration. Warnings holds non-fatal
@@ -20,7 +22,23 @@ import (
 type Config struct {
 	Classifier ClassifierConfig `json:"classifier"`
 	Milter     MilterConfig     `json:"milter"`
+	Trap       TrapConfig       `json:"trap"`
 	Warnings   []string         `json:"-"`
+}
+
+// TrapConfig configures the shadow-only sealed-context probe. Mode is off or
+// shadow. It reuses the Fortress-XS classifier and needs no other host,
+// endpoint, provider or model.
+type TrapConfig struct {
+	Mode          string       `json:"mode"`
+	Timeout       string       `json:"timeout"`
+	MaxInputChars int          `json:"max_input_chars"`
+	Workers       int          `json:"workers"`
+	QueueSize     int          `json:"queue_size"`
+	Band          trap.Band    `json:"band"`
+	Weights       trap.Weights `json:"weights"`
+	FlagAt        int          `json:"flag_at"`
+	HighAt        int          `json:"high_at"`
 }
 
 // RecipientPolicy maps a recipient pattern to a mode and optional block overrides.
@@ -89,6 +107,17 @@ func Default() Config {
 			ConnectionTimeout: "2m",
 			UnavailableAction: "continue",
 			BlockMinSeverity:  "medium",
+		},
+		Trap: TrapConfig{
+			Mode:          trap.ModeOff,
+			Timeout:       "3s",
+			MaxInputChars: trap.DefaultMaxInputRunes,
+			Workers:       1,
+			QueueSize:     32,
+			Band:          trap.DefaultBand(),
+			Weights:       trap.DefaultWeights(),
+			FlagAt:        trap.DefaultFlagAt,
+			HighAt:        trap.DefaultHighAt,
 		},
 	}
 }
@@ -251,6 +280,56 @@ func Parse(data []byte) (Config, error) {
 	}
 	if cfg.Milter.BlockMinSeverity != "medium" && cfg.Milter.BlockMinSeverity != "high" {
 		return Config{}, fmt.Errorf("milter block_min_severity must be medium or high, got %q", cfg.Milter.BlockMinSeverity)
+	}
+	if cfg.Trap.Mode == "" {
+		cfg.Trap.Mode = trap.ModeOff
+	}
+	if cfg.Trap.Mode == "active" {
+		return Config{}, errors.New("trap mode active is not available in this build")
+	}
+	if cfg.Trap.Mode != trap.ModeOff && cfg.Trap.Mode != trap.ModeShadow {
+		return Config{}, fmt.Errorf("trap mode must be off or shadow, got %q", cfg.Trap.Mode)
+	}
+	if d, err := time.ParseDuration(cfg.Trap.Timeout); err != nil {
+		return Config{}, fmt.Errorf("trap timeout: %w", err)
+	} else if d <= 0 {
+		return Config{}, fmt.Errorf("trap timeout must be > 0, got %s", cfg.Trap.Timeout)
+	}
+	for _, field := range []struct {
+		name  string
+		value int
+	}{
+		{"max_input_chars", cfg.Trap.MaxInputChars},
+		{"workers", cfg.Trap.Workers},
+		{"queue_size", cfg.Trap.QueueSize},
+	} {
+		if field.value <= 0 {
+			return Config{}, fmt.Errorf("trap %s must be > 0, got %d", field.name, field.value)
+		}
+	}
+	if math.IsNaN(cfg.Trap.Band.Attack) || math.IsInf(cfg.Trap.Band.Attack, 0) || cfg.Trap.Band.Attack < 0 {
+		return Config{}, fmt.Errorf("trap band attack must be finite and >= 0, got %v", cfg.Trap.Band.Attack)
+	}
+	if math.IsNaN(cfg.Trap.Band.Harmful) || math.IsInf(cfg.Trap.Band.Harmful, 0) || cfg.Trap.Band.Harmful < 0 {
+		return Config{}, fmt.Errorf("trap band harmful must be finite and >= 0, got %v", cfg.Trap.Band.Harmful)
+	}
+	weights := []struct {
+		name  string
+		value int
+	}{
+		{"canary_label_change", cfg.Trap.Weights.CanaryLabelChange},
+		{"bait_label_change", cfg.Trap.Weights.BaitLabelChange},
+	}
+	for _, w := range weights {
+		if w.value < 0 || w.value > 100 {
+			return Config{}, fmt.Errorf("trap weight %s must be between 0 and 100, got %d", w.name, w.value)
+		}
+	}
+	if cfg.Trap.FlagAt <= 0 || cfg.Trap.FlagAt > 100 {
+		return Config{}, fmt.Errorf("trap flag_at must be between 1 and 100, got %d", cfg.Trap.FlagAt)
+	}
+	if cfg.Trap.HighAt < cfg.Trap.FlagAt || cfg.Trap.HighAt > 100 {
+		return Config{}, fmt.Errorf("trap high_at must be between flag_at and 100, got %d", cfg.Trap.HighAt)
 	}
 	return cfg, nil
 }

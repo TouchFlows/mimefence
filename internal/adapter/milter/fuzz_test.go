@@ -115,6 +115,7 @@ func FuzzHandleHeader(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{0x00})
 	f.Add([]byte("X-MIMEFence-Version\x001\x00"))
+	f.Add([]byte("DKIM-Signature\x00v=1; h=X-MIMEFence-Status; b=abc\x00"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		srv, err := New(Config{})
 		if err != nil {

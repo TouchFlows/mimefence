@@ -5,6 +5,7 @@ import (
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
 	"github.com/TouchFlows/mimefence/internal/policy"
+	"github.com/TouchFlows/mimefence/internal/trap"
 )
 
 func TestKnownRuleIDsMatchScannerRules(t *testing.T) {
@@ -20,6 +21,7 @@ func TestKnownRuleIDsMatchScannerRules(t *testing.T) {
 			emitted[id] = true
 		}
 	}
+	emitted[trap.RuleID] = true
 
 	known := make(map[string]bool)
 	for _, id := range policy.KnownRuleIDs() {

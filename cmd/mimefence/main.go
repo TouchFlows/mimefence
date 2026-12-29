@@ -69,13 +69,14 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
 		return 2
 	}
-	opts, closer, err := resolveScanner(cfg, fs, scanF)
+	resolved, err := resolveScanner(cfg, fs, scanF)
 	if err != nil {
 		fmt.Fprintf(stderr, "mimefence: %v\n", err)
 		return 2
 	}
-	if closer != nil {
-		defer func() { _ = closer.Close() }()
+	opts := resolved.opts
+	if resolved.closer != nil {
+		defer func() { _ = resolved.closer.Close() }()
 	}
 
 	path := fs.Arg(0)
