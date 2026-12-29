@@ -21,7 +21,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
-const reportUsage = "usage: mimefence report --audit-log path [--config path] [--near-miss] [--since time] [--until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
+const reportUsage = "usage: mimefence report --audit-log path [--config path] [--near-miss] [--recent-suspicious] [--since time] [--until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
 
 // countEntry is one ranked item in a report.
 type countEntry struct {
@@ -157,6 +157,7 @@ type reportOptions struct {
 	since               time.Time
 	until               time.Time
 	nearMiss            bool
+	recentSuspicious    bool
 	thresholds          map[string]float64
 	band                trap.Band
 }
@@ -201,6 +202,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	auditLogFlag := fs.String("audit-log", "", "path to the audit log file (JSON lines)")
 	configFlag := fs.String("config", "", "path to JSON config for near-miss thresholds and margins")
 	nearMissFlag := fs.Bool("near-miss", false, "include near-miss band volume from existing audit scores")
+	recentSuspiciousFlag := fs.Bool("recent-suspicious", false, "include recent suspicious events with redacted evidence for false-positive review")
 	sinceFlag := fs.String("since", "", "include events at or after this time (RFC3339 or YYYY-MM-DD UTC)")
 	untilFlag := fs.String("until", "", "include events at or before this time (RFC3339 or YYYY-MM-DD UTC, end of day)")
 	blockMinSeverityFlag := fs.String("block-min-severity", "", "simulate blocking: selected minimum finding severity (medium or high); threshold_sweep always covers both")
@@ -223,6 +225,9 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	var opts reportOptions
 	if set["near-miss"] {
 		opts.nearMiss = *nearMissFlag
+	}
+	if set["recent-suspicious"] {
+		opts.recentSuspicious = *recentSuspiciousFlag
 	}
 	cfg, err := loadConfig(*configFlag)
 	if err != nil {
@@ -451,10 +456,12 @@ func (a *auditAccumulator) add(r io.Reader) error {
 			a.clean++
 		case string(verdict.StatusSuspicious):
 			a.suspicious++
-			if event := suspiciousEventEvidence(e); len(event.Findings) > 0 {
-				a.recentSuspicious = append(a.recentSuspicious, event)
-				if len(a.recentSuspicious) > maxReportItems {
-					a.recentSuspicious = a.recentSuspicious[len(a.recentSuspicious)-maxReportItems:]
+			if a.opts.recentSuspicious {
+				if event := suspiciousEventEvidence(e); len(event.Findings) > 0 {
+					a.recentSuspicious = append(a.recentSuspicious, event)
+					if len(a.recentSuspicious) > maxReportItems {
+						a.recentSuspicious = a.recentSuspicious[len(a.recentSuspicious)-maxReportItems:]
+					}
 				}
 			}
 			var day *reportDailyBlock
