@@ -71,6 +71,14 @@ The result says what was found, where, and which rule matched. Shortened here:
 - [All features and design principles](docs/features.md)
 - [Development notes](docs/development.md)
 
+## Monitoring
+
+`packaging/prometheus/mimefence.rules.yml` has Prometheus alerts for a new
+in-band shadow trap line and for a would-flag result. Install it as
+`/etc/prometheus/mimefence.rules.yml`, add it to `rule_files` in
+`prometheus.yml`, and reload Prometheus. Test it with
+`promtool test rules packaging/prometheus/mimefence.rules.test.yml`.
+
 ## Take part
 
 Found an attack it misses, or a harmless email it flags?
