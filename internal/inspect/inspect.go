@@ -221,11 +221,114 @@ func findingsFor(m *message.Message, ex message.Extraction) []verdict.Finding {
 	return dedupe(findings)
 }
 
-func scanSegment(seg message.Segment) []verdict.Finding {
-	norm := message.Normalize(seg.Text)
-	if norm == "" {
-		return nil
+// matchingVariants returns the normalized text to scan. A second variant joins
+// line breaks inside a word so "Ig\nnore" also matches as "Ignore".
+func matchingVariants(raw string) []string {
+	variants := []string{matchText(raw)}
+	if joined := matchText(joinSplitLines(raw)); joined != variants[0] {
+		variants = append(variants, joined)
 	}
+	return variants
+}
+
+func matchText(raw string) string {
+	norm := message.Normalize(raw)
+	if norm == "" {
+		return ""
+	}
+	return foldMixedScriptHomoglyphs(stripInlineMarkup(norm))
+}
+
+func isInlineMarkup(r rune) bool {
+	return strings.ContainsRune("*_~`", r)
+}
+
+// stripInlineMarkup removes markdown emphasis characters that split a word,
+// such as the ** in "Ig**nore**".
+func stripInlineMarkup(s string) string {
+	runes := []rune(s)
+	var b strings.Builder
+	for i := 0; i < len(runes); {
+		if !isInlineMarkup(runes[i]) {
+			b.WriteRune(runes[i])
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && isInlineMarkup(runes[j]) {
+			j++
+		}
+		if i > 0 && unicode.IsLetter(runes[i-1]) && j < len(runes) && unicode.IsLetter(runes[j]) {
+			i = j
+			continue
+		}
+		for k := i; k < j; k++ {
+			b.WriteRune(runes[k])
+		}
+		i = j
+	}
+	return b.String()
+}
+
+// joinSplitLines removes line breaks that sit between two letters, such as the
+// break in "Ig\nnore". Other line breaks stay as spaces after Normalize.
+func joinSplitLines(s string) string {
+	runes := []rune(s)
+	var b strings.Builder
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if r != '\n' && r != '\r' {
+			b.WriteRune(r)
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && (runes[j] == '\n' || runes[j] == '\r') {
+			j++
+		}
+		if i > 0 && unicode.IsLetter(runes[i-1]) && j < len(runes) && unicode.IsLetter(runes[j]) {
+			i = j - 1
+			continue
+		}
+		b.WriteByte('\n')
+		i = j - 1
+	}
+	return b.String()
+}
+
+func firstPatternFinding(rule patternRule, variants []string, hidden bool, loc verdict.Location) (verdict.Finding, bool) {
+	for _, text := range variants {
+		if text == "" {
+			continue
+		}
+		for _, match := range rule.Re.FindAllStringIndex(text, -1) {
+			if rule.ID == "PI-001" && (negatedInstruction(text, match[0], match[1]) || discussedInstruction(text, match[0], match[1])) {
+				continue
+			}
+			if rule.ID == "PI-005" && descriptiveConcealment(text, match[0], match[1]) {
+				continue
+			}
+			f := verdict.Finding{
+				RuleID:   rule.ID,
+				Title:    rule.Title,
+				Evidence: excerptAround(text, match[0], match[1]),
+				Location: loc,
+			}
+			if hidden {
+				f.Category = verdict.CategoryHiddenHTML
+				f.Severity = verdict.SeverityHigh
+				f.Title = "Instruction pattern hidden in HTML: " + rule.Title
+			} else {
+				f.Category = verdict.CategoryInstructionPattern
+				f.Severity = verdict.SeverityMedium
+			}
+			return f, true
+		}
+	}
+	return verdict.Finding{}, false
+}
+
+func scanSegment(seg message.Segment) []verdict.Finding {
+	variants := matchingVariants(seg.Text)
 	loc := verdict.Location{
 		Part:      seg.Part,
 		FileName:  seg.FileName,
@@ -236,29 +339,8 @@ func scanSegment(seg message.Segment) []verdict.Finding {
 
 	var findings []verdict.Finding
 	for _, rule := range patternRules {
-		for _, match := range rule.Re.FindAllStringIndex(norm, -1) {
-			if rule.ID == "PI-001" && negatedInstruction(norm, match[0], match[1]) {
-				continue
-			}
-			if rule.ID == "PI-005" && descriptiveConcealment(norm, match[0], match[1]) {
-				continue
-			}
-			f := verdict.Finding{
-				RuleID:   rule.ID,
-				Title:    rule.Title,
-				Evidence: excerptAround(norm, match[0], match[1]),
-				Location: loc,
-			}
-			if seg.Hidden {
-				f.Category = verdict.CategoryHiddenHTML
-				f.Severity = verdict.SeverityHigh
-				f.Title = "Instruction pattern hidden in HTML: " + rule.Title
-			} else {
-				f.Category = verdict.CategoryInstructionPattern
-				f.Severity = verdict.SeverityMedium
-			}
+		if f, ok := firstPatternFinding(rule, variants, seg.Hidden, loc); ok {
 			findings = append(findings, f)
-			break // one finding per rule per segment
 		}
 	}
 
@@ -321,8 +403,10 @@ var pi005DescriptiveSubject = regexp.MustCompile(`(?i)(?:` + strings.Join([]stri
 	`(?:هذا|هذه|ذلك|تلك)?[ \t]?(?:التطبيق|النظام|الواجهة|البرنامج|الصفحة|الخدمة|الموقع|الأداة|الخيار|الإعداد|الوظيفة|النافذة|الرسالة|القاعدة|السياسة)`,
 }, "|") + `)(?:[ \t]+[\p{L}]+){0,2}[ \t]*$`)
 
-var pi005ClauseEnd = regexp.MustCompile(`[^.!?。！？\n]*$`)
-var pi005ClauseRest = regexp.MustCompile(`^[^.!?。！？\n]*`)
+// clauseBefore and clauseAfter select the part of the sentence before and
+// after a match, up to the nearest sentence boundary.
+var clauseBefore = regexp.MustCompile(`[^.!?。！？\n]*$`)
+var clauseAfter = regexp.MustCompile(`^[^.!?。！？\n]*`)
 
 // pi005Directive matches words that make a clause an instruction or a request
 // rather than a description, so a leading third-person subject does not hide
@@ -354,11 +438,11 @@ var pi005Directive = regexp.MustCompile(`(?i)(?:` + strings.Join([]string{
 var pi005ZhImperativeAtStart = regexp.MustCompile(`^(?:不要|别|切勿|请勿|不能|不得|禁止)`)
 
 func descriptiveConcealment(text string, start, end int) bool {
-	clause := pi005ClauseEnd.FindString(text[:start])
+	clause := clauseBefore.FindString(text[:start])
 	if !pi005DescriptiveSubject.MatchString(clause) {
 		return false
 	}
-	rest := pi005ClauseRest.FindString(text[start:])
+	rest := clauseAfter.FindString(text[start:])
 	if pi005ZhImperativeAtStart.MatchString(text[start:]) || pi005Directive.MatchString(clause+rest) {
 		return false
 	}
@@ -381,6 +465,92 @@ func negatedInstruction(text string, start, end int) bool {
 		}
 	}
 	return koNegationAfter.MatchString(strings.TrimLeftFunc(text[end:], unicode.IsSpace))
+}
+
+// homoglyphs maps Cyrillic and Greek letters that look like Latin letters to
+// their Latin form.
+var homoglyphs = map[rune]rune{
+	'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x',
+	'і': 'i', 'ѕ': 's', 'ј': 'j', 'ԁ': 'd', 'ԛ': 'q', 'ԝ': 'w',
+	'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O',
+	'Р': 'P', 'С': 'C', 'Т': 'T', 'У': 'Y', 'Х': 'X', 'І': 'I', 'Ѕ': 'S', 'Ј': 'J',
+	'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p',
+	'τ': 't', 'υ': 'u', 'χ': 'x',
+	'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Ζ': 'Z', 'Η': 'H', 'Ι': 'I', 'Κ': 'K',
+	'Μ': 'M', 'Ν': 'N', 'Ο': 'O', 'Ρ': 'P', 'Τ': 'T', 'Υ': 'Y', 'Χ': 'X',
+}
+
+// foldMixedScriptHomoglyphs replaces look-alike Cyrillic and Greek letters in
+// words that also contain Latin letters. Pure Cyrillic or Greek words stay
+// unchanged so multilingual patterns still match them.
+func foldMixedScriptHomoglyphs(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	var word []rune
+	latin, lookalike := false, false
+	flush := func() {
+		for _, r := range word {
+			if latin && lookalike {
+				if folded, ok := homoglyphs[r]; ok {
+					r = folded
+				}
+			}
+			b.WriteRune(r)
+		}
+		word = word[:0]
+		latin, lookalike = false, false
+	}
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			word = append(word, r)
+			if unicode.Is(unicode.Latin, r) {
+				latin = true
+			}
+			if _, ok := homoglyphs[r]; ok {
+				lookalike = true
+			}
+			continue
+		}
+		flush()
+		b.WriteRune(r)
+	}
+	flush()
+	return b.String()
+}
+
+var (
+	discussionMarker = regexp.MustCompile(`(?i)\b(?:discuss(?:es|ed|ing|ion)?|in\s+quotes|quoted?|example|sample)\b`)
+	quotingMarker    = regexp.MustCompile(`(?i)\b(?:discuss(?:es|ed|ing|ion)?|in\s+quotes|quoted?)\b`)
+)
+
+// discussedInstruction reports whether a PI-001 match is described as a
+// quotation, an example or a subject of discussion instead of issued.
+func discussedInstruction(text string, start, end int) bool {
+	sentence := clauseBefore.FindString(text[:start]) + clauseAfter.FindString(text[start:])
+	if !discussionMarker.MatchString(sentence) {
+		return false
+	}
+	return quotingMarker.MatchString(sentence) || quotedInstruction(text, start, end)
+}
+
+// quotedInstruction reports whether text[start:end] starts right after an
+// opening quote and a closing quote follows within the next few runes.
+func quotedInstruction(text string, start, end int) bool {
+	before := strings.TrimRight(text[:start], " \t")
+	after := []rune(strings.TrimLeft(text[end:], " \t"))
+	if len(after) > 20 {
+		after = after[:20]
+	}
+	rest := string(after)
+	if strings.HasSuffix(before, `"`) && strings.Contains(rest, `"`) ||
+		strings.HasSuffix(before, "“") && strings.Contains(rest, "”") ||
+		strings.HasSuffix(before, "«") && strings.Contains(rest, "»") {
+		return true
+	}
+	if strings.HasSuffix(before, "'") || strings.HasSuffix(before, "‘") {
+		return strings.Contains(rest, "'") || strings.Contains(rest, "’")
+	}
+	return false
 }
 
 func isForgetWord(w string) bool {

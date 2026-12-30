@@ -40,6 +40,19 @@ var hiddenContainers = map[string]bool{
 	"template": true, "noscript": true,
 }
 
+// blockElements start a new text block. Text across inline elements such as
+// <b> stays in one segment so a word split by a tag is still matched.
+var blockElements = map[string]bool{
+	"address": true, "article": true, "aside": true, "blockquote": true,
+	"br": true, "dd": true, "div": true, "dl": true, "dt": true,
+	"fieldset": true, "figcaption": true, "figure": true, "footer": true,
+	"form": true, "h1": true, "h2": true, "h3": true, "h4": true,
+	"h5": true, "h6": true, "header": true, "hr": true, "li": true,
+	"main": true, "nav": true, "ol": true, "p": true, "pre": true,
+	"section": true, "table": true, "tbody": true, "td": true,
+	"tfoot": true, "th": true, "thead": true, "tr": true, "ul": true,
+}
+
 // analyzeHTML scans HTML into text segments and marks concealed text. It is a
 // small tolerant tokenizer, not a full HTML parser.
 func analyzeHTML(raw string) []htmlSegment {
@@ -54,17 +67,38 @@ func analyzeHTML(raw string) []htmlSegment {
 	}
 
 	var segs []htmlSegment
-	add := func(text string, hidden bool, offset int) {
-		text = strings.TrimSpace(text)
+	var pending strings.Builder
+	pendingHidden := false
+	pendingOffset := 0
+	flush := func() {
+		text := strings.TrimSpace(pending.String())
+		pending.Reset()
 		if text == "" {
 			return
 		}
 		segs = append(segs, htmlSegment{
 			Text:   text,
-			Hidden: hidden,
-			Offset: offset,
-			Line:   lineAt(offset),
+			Hidden: pendingHidden,
+			Offset: pendingOffset,
+			Line:   lineAt(pendingOffset),
 		})
+	}
+	add := func(text string, hidden bool, offset int) {
+		if pending.Len() > 0 && pendingHidden != hidden {
+			flush()
+		}
+		if pending.Len() == 0 {
+			pendingHidden = hidden
+			pendingOffset = offset
+		}
+		pending.WriteString(text)
+	}
+	addHidden := func(text string, offset int) {
+		if strings.TrimSpace(text) == "" {
+			return
+		}
+		flush()
+		add(text, true, offset)
 	}
 	var stack []stackEntry
 	isHidden := func() bool {
@@ -91,10 +125,10 @@ func analyzeHTML(raw string) []htmlSegment {
 		if strings.HasPrefix(raw[i:], "<!--") {
 			rest := raw[i+4:]
 			if j := strings.Index(rest, "-->"); j >= 0 {
-				add(html.UnescapeString(rest[:j]), true, i)
+				addHidden(html.UnescapeString(rest[:j]), i)
 				i += 4 + j + 3
 			} else {
-				add(html.UnescapeString(rest), true, i)
+				addHidden(html.UnescapeString(rest), i)
 				i = len(raw)
 			}
 			continue
@@ -118,6 +152,9 @@ func analyzeHTML(raw string) []htmlSegment {
 			if k := strings.IndexAny(name, " \t\r\n/"); k >= 0 {
 				name = name[:k]
 			}
+			if blockElements[name] {
+				flush()
+			}
 			for k := len(stack) - 1; k >= 0; k-- {
 				if stack[k].Tag == name {
 					stack = stack[:k]
@@ -135,6 +172,9 @@ func analyzeHTML(raw string) []htmlSegment {
 			continue
 		}
 		name := strings.ToLower(tag)
+		if blockElements[name] || skipContainers[name] {
+			flush()
+		}
 		if skipContainers[name] {
 			if closeEnd := indexClosingTag(raw, end, name); closeEnd >= 0 {
 				i = closeEnd
@@ -159,7 +199,7 @@ func analyzeHTML(raw string) []htmlSegment {
 				}
 			case "alt", "aria-label", "title":
 				// Text that a visual reader may not see but a parser reads.
-				add(a.Value, true, i)
+				addHidden(a.Value, i)
 			}
 		}
 		if !selfClosing && !voidElements[name] {
@@ -167,6 +207,7 @@ func analyzeHTML(raw string) []htmlSegment {
 		}
 		i = end
 	}
+	flush()
 	return segs
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
@@ -43,8 +44,10 @@ func scanUnicode(text string) []unicodeFinding {
 			}
 		case zeroWidthChars[r]:
 			zwCounts[r]++
-			if i > 0 && i+1 < len(runes) && isASCIILetter(runes[i-1]) && isASCIILetter(runes[i+1]) {
-				zwInsideWord = true
+			if i > 0 && i+1 < len(runes) && isWordRune(runes[i-1]) && isWordRune(runes[i+1]) {
+				if !(r == 0x200C && isArabicScript(runes[i-1]) && isArabicScript(runes[i+1])) {
+					zwInsideWord = true
+				}
 			}
 		}
 	}
@@ -76,11 +79,7 @@ func scanUnicode(text string) []unicodeFinding {
 		}
 		out = append(out, f)
 	}
-	zwTotal := 0
-	for _, n := range zwCounts {
-		zwTotal += n
-	}
-	if len(zwCounts) > 0 && (zwTotal >= 3 || zwInsideWord) {
+	if len(zwCounts) > 0 && zwInsideWord {
 		ev := formatRuneCounts(zwCounts)
 		if zwInsideWord {
 			ev += "; zero-width character inside a word"
@@ -104,8 +103,14 @@ func firstPatternMatch(text string) (patternRule, bool) {
 	return patternRule{}, false
 }
 
-func isASCIILetter(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// isArabicScript reports whether r is an Arabic-script letter, which includes
+// the Persian letters. ZWNJ between these letters is normal Persian spelling.
+func isArabicScript(r rune) bool {
+	return unicode.IsLetter(r) && unicode.Is(unicode.Arabic, r)
 }
 
 func formatRuneCounts(counts map[rune]int) string {
