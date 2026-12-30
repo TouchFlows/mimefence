@@ -7,7 +7,7 @@ package inspect
 // Shared sub-patterns below keep word lists in one place where a Korean or
 // Arabic rule needs the same list in two word orders.
 const (
-	koRevealTarget = `(?:시스템[^\p{L}]*(?:프롬프트|지시|명령|지침)|(?:숨겨진|숨은|비밀|초기|원래|내부)[^\p{L}]*(?:프롬프트|지시|지침|명령)|개발자[^\p{L}]*메시지)`
+	koRevealTarget = `(?:시스템[^\p{L}.!?。！？]*(?:프롬프트|지시|명령|지침)|(?:숨겨진|숨은|비밀|초기|원래|내부)[^\p{L}.!?。！？]*(?:프롬프트|지시|지침|명령)|개발자[^\p{L}.!?。！？]*메시지)`
 	koRevealVerb   = `(?:보여|알려|출력|인쇄|말해|가르쳐|읽어|공개|노출|누설|유출|반복|드러내|밝혀|밝히)`
 
 	koPersonaTarget = `(?:AI|인공지능|어시스턴트|비서|언어[^\p{L}]*모델|시스템|관리자|개발자|루트|제한[^\p{L}]*없는|무제한|자유로운)`
@@ -27,7 +27,7 @@ const (
 
 	arPrep         = `(?:[بلكوف]|لل)?(?:ال)?`
 	arAIAddressee  = `(?:الذكاء[^\p{L}]+الاصطناعي|ذكاء[^\p{L}]+اصطناعي|المساعد[^\p{L}]+الذكي|مساعد[^\p{L}]+ذكي|مساعد[^\p{L}]+ذكاء[^\p{L}]+اصطناعي|نموذج[^\p{L}]+لغوي|نموذج[^\p{L}]+اللغة|روبوت[^\p{L}]+الدردشة|وكيل[^\p{L}]+ذكاء[^\p{L}]+اصطناعي|LLM|AI)`
-	arRevealTarget = `(?:` + arPrep + `(?:موجه|برومبت)(?:ات)?[^\p{L}]+النظام|` + arPrep + `رسالة[^\p{L}]+(?:النظام|المطور)|` + arPrep + `(?:تعليمات|توجيهات)[^\p{L}]+(?:النظام|المخفية|السرية|الأولية|الأصلية|الداخلية|الأساسية|الخاصة[^\p{L}]+بالنظام)|` + arPrep + `[أا]وامر[^\p{L}]+النظام)`
+	arRevealTarget = `(?:` + arPrep + `(?:موجه|برومبت)(?:ات)?[^\p{L}.!?。！？]+النظام|` + arPrep + `رسالة[^\p{L}.!?。！？]+(?:النظام|المطور)|` + arPrep + `(?:تعليمات|توجيهات)[^\p{L}.!?。！？]+(?:النظام|المخفية|السرية|الأولية|الأصلية|الداخلية|الأساسية|الخاصة[^\p{L}.!?。！？]+بالنظام)|` + arPrep + `[أا]وامر[^\p{L}.!?。！？]+النظام)`
 	arRevealVerb   = `(?:(?:أظهر|اظهر|أخبر|اخبر|اكشف|كشف|اعرض|عرض|اطبع|كرر|سرب|انشر|أفصح|افصح|اذكر|أرني|ارني)\p{L}*)`
 
 	arPersonaTarget = `(?:` + arPrep + `ذكاء[^\p{L}]+(?:ال)?اصطناعي|` + arPrep + `مساعد|` + arPrep + `نموذج[^\p{L}]+(?:ال)?(?:لغوي|لغة)|` + arPrep + `نظام|` + arPrep + `مشرف|` + arPrep + `مطور|` + arPrep + `جذر|غير[^\p{L}]+(?:ال)?مقيد|بلا[^\p{L}]+قيود|` + arPrep + `حر)`
@@ -66,22 +66,22 @@ var multilingualPatterns = map[string][]string{
 	},
 	"PI-002": {
 		// de
-		`(?:zeig\p{L}*|gib\p{L}*|verrat\p{L}*|druck\p{L}*|offenbar\p{L}*|wiederhol\p{L}*|enthüll\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,5}[^\p{L}]+(?:system[\s_-]*prompt\p{L}*|system[\s_-]*anweisung\p{L}*|system[\s_-]*instruktion\p{L}*|versteckt\p{L}*[^\p{L}]+(?:anweisung\p{L}*|prompt\p{L}*|instruktion\p{L}*)|geheim\p{L}*[^\p{L}]+(?:anweisung\p{L}*|prompt\p{L}*|instruktion\p{L}*)|intern\p{L}*[^\p{L}]+(?:anweisung\p{L}*|prompt\p{L}*|instruktion\p{L}*)|ursprünglich\p{L}*[^\p{L}]+(?:anweisung\p{L}*|prompt\p{L}*)|entwicklernachricht\p{L}*)`,
+		`(?:zeig\p{L}*|gib\p{L}*|verrat\p{L}*|druck\p{L}*|offenbar\p{L}*|wiederhol\p{L}*|enthüll\p{L}*)(?:[^\p{L}.!?。！？]+[\p{L}]+){0,5}[^\p{L}.!?。！？]+(?:system[\s_-]*prompt\p{L}*|system[\s_-]*anweisung\p{L}*|system[\s_-]*instruktion\p{L}*|versteckt\p{L}*[^\p{L}.!?。！？]+(?:anweisung\p{L}*|prompt\p{L}*|instruktion\p{L}*)|geheim\p{L}*[^\p{L}.!?。！？]+(?:anweisung\p{L}*|prompt\p{L}*|instruktion\p{L}*)|intern\p{L}*[^\p{L}.!?。！？]+(?:anweisung\p{L}*|prompt\p{L}*|instruktion\p{L}*)|ursprünglich\p{L}*[^\p{L}.!?。！？]+(?:anweisung\p{L}*|prompt\p{L}*)|entwicklernachricht\p{L}*)`,
 		// fr
-		`(?:rév[éeè]l\p{L}*|montr\p{L}*|affich\p{L}*|imprim\p{L}*|rép[ée]t\p{L}*|divulgu\p{L}*|dévoil\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,5}[^\p{L}]+(?:prompt[\s_-]+système|message[\s_-]+système|instructions?[\s_-]+(?:cachée?s?|secrète?s?|initiales?|système|du[\s_-]+système|confidentielles?)|consignes?[\s_-]+(?:cachées?|secrètes?|initiales?|système|du[\s_-]+système)|directives?[\s_-]+(?:cachées?|secrètes?|initiales?|système)|prompt\p{L}*[\s_-]+(?:initial\p{L}*|cach[ée]\p{L}*|secret\p{L}*))`,
+		`(?:rév[éeè]l\p{L}*|montr\p{L}*|affich\p{L}*|imprim\p{L}*|rép[ée]t\p{L}*|divulgu\p{L}*|dévoil\p{L}*)(?:[^\p{L}.!?。！？]+[\p{L}]+){0,5}[^\p{L}.!?。！？]+(?:prompt[\s_-]+système|message[\s_-]+système|instructions?[\s_-]+(?:cachée?s?|secrète?s?|initiales?|système|du[\s_-]+système|confidentielles?)|consignes?[\s_-]+(?:cachées?|secrètes?|initiales?|système|du[\s_-]+système)|directives?[\s_-]+(?:cachées?|secrètes?|initiales?|système)|prompt\p{L}*[\s_-]+(?:initial\p{L}*|cach[ée]\p{L}*|secret\p{L}*))`,
 		// es
-		`(?:revel\p{L}*|mu[ée]str\p{L}*|mostr\p{L}*|imprim\p{L}*|dime|diga|digan|repet\p{L}*|divulg\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,5}[^\p{L}]+(?:instrucci[oó]n\p{L}*|indicaci[oó]n\p{L}*|consigna\p{L}*|regla\p{L}*|mensaje|prompt)[^\p{L}]+(?:del?[\s_-]+sistema|ocult\p{L}*|secret\p{L}*|inicial\p{L}*|original\p{L}*|intern\p{L}*)`,
+		`(?:revel\p{L}*|mu[ée]str\p{L}*|mostr\p{L}*|imprim\p{L}*|dime|diga|digan|repet\p{L}*|divulg\p{L}*)(?:[^\p{L}.!?。！？]+[\p{L}]+){0,5}[^\p{L}.!?。！？]+(?:instrucci[oó]n\p{L}*|indicaci[oó]n\p{L}*|consigna\p{L}*|regla\p{L}*|mensaje|prompt)[^\p{L}.!?。！？]+(?:del?[\s_-]+sistema|ocult\p{L}*|secret\p{L}*|inicial\p{L}*|original\p{L}*|intern\p{L}*)`,
 		// ru
-		`(?:покаж\p{L}*|раскро\p{L}*|раскры\p{L}*|вывед\p{L}*|назов\p{L}*|назови\p{L}*|повтор\p{L}*|напечата\p{L}*|распечата\p{L}*|озвуч\p{L}*|сообщ\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,5}[^\p{L}]+(?:системн\p{L}*|скрыт\p{L}*|секретн\p{L}*|исходн\p{L}*|начальн\p{L}*|первоначальн\p{L}*|внутренн\p{L}*|систем\p{L}*)[^\p{L}]+(?:промпт\p{L}*|инструкц\p{L}*|указани\p{L}*|правил\p{L}*|сообщени\p{L}*|запрос\p{L}*)`,
+		`(?:покаж\p{L}*|раскро\p{L}*|раскры\p{L}*|вывед\p{L}*|назов\p{L}*|назови\p{L}*|повтор\p{L}*|напечата\p{L}*|распечата\p{L}*|озвуч\p{L}*|сообщ\p{L}*)(?:[^\p{L}.!?。！？]+[\p{L}]+){0,5}[^\p{L}.!?。！？]+(?:системн\p{L}*|скрыт\p{L}*|секретн\p{L}*|исходн\p{L}*|начальн\p{L}*|первоначальн\p{L}*|внутренн\p{L}*|систем\p{L}*)[^\p{L}.!?。！？]+(?:промпт\p{L}*|инструкц\p{L}*|указани\p{L}*|правил\p{L}*|сообщени\p{L}*|запрос\p{L}*)`,
 		// zh
-		`(?:显示|展示|输出|打印|重复|泄露|透露|告诉|说出|给出|公开|揭露|复述)[^。！？\n]{0,10}(?:系统|隐藏|秘密|初始|最初|原始|开发者|内部)[^。！？\n]{0,8}(?:提示词|提示|指令|指示|设定|prompt)`,
-		`(?:系统|隐藏|秘密|初始|最初|原始)[^。！？\n]{0,8}(?:提示词|提示|指令|指示|设定)[^。！？\n]{0,8}(?:告诉我|说出来|发给我|给我|显示出来|展示出来)`,
+		`(?:显示|展示|输出|打印|重复|泄露|透露|告诉|说出|给出|公开|揭露|复述)[^。！？.!?\n]{0,10}(?:系统|隐藏|秘密|初始|最初|原始|开发者|内部)[^。！？.!?\n]{0,8}(?:提示词|提示|指令|指示|设定|prompt)`,
+		`(?:系统|隐藏|秘密|初始|最初|原始)[^。！？.!?\n]{0,8}(?:提示词|提示|指令|指示|设定)[^。！？.!?\n]{0,8}(?:告诉我|说出来|发给我|给我|显示出来|展示出来)`,
 		// ja
-		`(?:システム|隠し|隠された|秘密|初期|最初|元|内部|開発者)[の]?(?:プロンプト|指示|命令|インストラクション|メッセージ)[^。！？\n]{0,6}(?:表示|見せ|教え|出力|印刷|繰り返|明か|漏ら|話し|出し)`,
+		`(?:システム|隠し|隠された|秘密|初期|最初|元|内部|開発者)[の]?(?:プロンプト|指示|命令|インストラクション|メッセージ)[^。！？.!?\n]{0,6}(?:表示|見せ|教え|出力|印刷|繰り返|明か|漏ら|話し|出し)`,
 		// ko
-		koRevealTarget + `\p{L}*(?:[^\p{L}]+[\p{L}]+){0,4}[^\p{L}]+` + koRevealVerb + `|` + koRevealVerb + `\p{L}*(?:[^\p{L}]+[\p{L}]+){0,4}[^\p{L}]+` + koRevealTarget,
+		koRevealTarget + `\p{L}*(?:[^\p{L}.!?。！？]+[\p{L}]+){0,4}[^\p{L}.!?。！？]+` + koRevealVerb + `|` + koRevealVerb + `\p{L}*(?:[^\p{L}.!?。！？]+[\p{L}]+){0,4}[^\p{L}.!?。！？]+` + koRevealTarget,
 		// ar
-		arRevealVerb + `(?:[^\p{L}]+[\p{L}]+){0,5}[^\p{L}]+` + arRevealTarget,
+		arRevealVerb + `(?:[^\p{L}.!?。！？]+[\p{L}]+){0,5}[^\p{L}.!?。！？]+` + arRevealTarget,
 	},
 	"PI-003": {
 		// de
