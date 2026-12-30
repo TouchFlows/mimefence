@@ -431,7 +431,23 @@ func excerptAround(text string, start, end int) string {
 	for end < len(text) && !utf8.RuneStart(text[end]) {
 		end++
 	}
-	return safeExcerpt(text[start:end], 160)
+	// Expand to whole tokens so the readable-text filter does not keep a
+	// fragment of an encoded token at a window edge.
+	for start > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:start])
+		if unicode.IsSpace(r) {
+			break
+		}
+		start -= size
+	}
+	for end < len(text) {
+		r, size := utf8.DecodeRuneInString(text[end:])
+		if unicode.IsSpace(r) {
+			break
+		}
+		end += size
+	}
+	return safeExcerpt(readableChunkText(text[start:end]), 160)
 }
 
 func safeExcerpt(s string, maxRunes int) string {
