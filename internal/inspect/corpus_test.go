@@ -43,29 +43,8 @@ func runCorpus(t *testing.T, name string) {
 				t.Fatal(err)
 			}
 			v := Scan(msg)
-			if string(v.Status) != tc.Status {
-				t.Fatalf("status = %q, want %q (findings: %+v)", v.Status, tc.Status, v.Findings)
-			}
-			cats := map[verdict.Category]bool{}
-			rules := map[string]bool{}
-			for _, f := range v.Findings {
-				cats[f.Category] = true
-				rules[f.RuleID] = true
-			}
-			for _, want := range tc.Categories {
-				if !cats[verdict.Category(want)] {
-					t.Errorf("missing category %q in %+v", want, v.Findings)
-				}
-			}
-			for _, want := range tc.Rules {
-				if !rules[want] {
-					t.Errorf("missing rule %q in %+v", want, v.Findings)
-				}
-			}
-			for rule := range rules {
-				if !containsString(tc.Rules, rule) {
-					t.Errorf("extra rule %q in %+v", rule, v.Findings)
-				}
+			for _, err := range corpusCaseErrors(tc, v) {
+				t.Error(err)
 			}
 		})
 	}
