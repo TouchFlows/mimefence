@@ -276,6 +276,51 @@ dependency decision from Mark.
    values; zero numeric limits use those defaults.
 7. `max_pdf_min_font_size` stays a fixed 1.0 pt value, not a config setting.
 
+## Shadow-mode trial plan for `milter.deep_documents`
+
+Status: planned, not started. The flag stays off by default (`false`).
+
+Goal: prove the flag on real signed mail on `ns3086`, in shadow mode only, for
+a short window. No decision or header contract change is allowed.
+
+Preconditions:
+
+- PR #56 is deployed (`mimefence version` shows its merge commit) and the
+  normal shadow smoke check passes.
+- The current `docs/smoke-signed-mail.sh` from `main` is on the host.
+- Write down the current `milter.deep_documents` value and keep a copy of
+  `/etc/mimefence/mimefence.json`.
+
+Short trial (one mailbox, about 30 minutes):
+
+1. Set `milter.deep_documents` to `true` in `/etc/mimefence/mimefence.json`.
+   Keep `milter.mode` as `shadow`. Do not change block rules.
+2. Restart `mimefence-milter.service`. Check `mimefence health` and the
+   service state.
+3. Run the signed-mail check in shadow mode with the attachment case:
+   `MODE=shadow DEEP_DOCUMENTS=1` plus the normal `RECIPIENT` and
+   `MAILBOX_DIR`. It must end with `PASS: shadow mode smoke check completed`.
+   The attachment case must report `suspicious` and findings above zero.
+   Normal mail must keep the same headers and decisions.
+4. Send a small set of real shadow messages with and without Office/PDF
+   attachments, or use the normal test mailbox traffic. Watch Milter latency,
+   memory, CPU and scan errors in logs and Prometheus metrics.
+5. Inspect the audit log for the attachment message. Confirm findings point at
+   the attachment and hidden feature, and that delivery was unchanged.
+6. Stop the trial early on scan timeouts, memory growth, service restarts or
+   any delivery change.
+
+Rollback:
+
+1. Set `milter.deep_documents` back to `false`.
+2. Restart `mimefence-milter.service` and run `mimefence health`.
+3. Run the normal shadow smoke check without `DEEP_DOCUMENTS=1`.
+4. Confirm the flag is off in the saved config.
+
+Pass criteria: all normal and attachment smoke checks pass, no delivery or
+header change, and no material latency or memory rise. The result is only a
+record; turning the flag on permanently needs a separate decision.
+
 ## Decisions still open for Mark
 
 None.

@@ -1,12 +1,18 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TouchFlows/mimefence/internal/document"
+	"github.com/TouchFlows/mimefence/internal/inspect"
+	"github.com/TouchFlows/mimefence/internal/message"
+	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
 func runSmokeOpenDKIMCheck(t *testing.T, logBody, qid string) (string, int) {
@@ -59,6 +65,45 @@ func TestSmokeScriptExternalMissingOpenDKIMStillWarns(t *testing.T) {
 	}
 	if !strings.Contains(out, "WARNING: no OpenDKIM result") || !strings.Contains(out, "WARNINGS=1") {
 		t.Fatalf("external missing result did not warn: %s", out)
+	}
+}
+
+func TestSmokeScriptDeepAttachmentNeedsDeepDocuments(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "deep-attachment.eml")
+	script := filepath.Join("..", "..", "docs", "smoke-signed-mail.sh")
+	cmd := exec.Command("bash", script)
+	cmd.Env = append(os.Environ(),
+		"SMOKE_SIGNED_MAIL_TEST=deep-message",
+		"SMOKE_SIGNED_MAIL_TEST_OUT="+outPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate deep attachment message: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := message.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := inspect.ScanExtraction(context.Background(), message.Extract(msg), inspect.Options{})
+	if base.Status != verdict.StatusClean {
+		t.Fatalf("base scan = %+v, want clean", base)
+	}
+	deep := document.ScanEmail(context.Background(), raw, inspect.Options{}, document.DefaultLimits())
+	if deep.Status != verdict.StatusSuspicious {
+		t.Fatalf("deep scan = %+v, want suspicious", deep)
+	}
+	found := false
+	for _, f := range deep.Findings {
+		if f.Category == verdict.CategoryHiddenDocument && f.Location.Feature == document.FeatureComment &&
+			strings.HasSuffix(f.Location.Part, "word/comments.xml") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("findings = %+v, want hidden document comment", deep.Findings)
 	}
 }
 
