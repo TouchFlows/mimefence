@@ -221,11 +221,114 @@ func findingsFor(m *message.Message, ex message.Extraction) []verdict.Finding {
 	return dedupe(findings)
 }
 
-func scanSegment(seg message.Segment) []verdict.Finding {
-	norm := foldMixedScriptHomoglyphs(message.Normalize(seg.Text))
-	if norm == "" {
-		return nil
+// matchingVariants returns the normalized text to scan. A second variant joins
+// line breaks inside a word so "Ig\nnore" also matches as "Ignore".
+func matchingVariants(raw string) []string {
+	variants := []string{matchText(raw)}
+	if joined := matchText(joinSplitLines(raw)); joined != variants[0] {
+		variants = append(variants, joined)
 	}
+	return variants
+}
+
+func matchText(raw string) string {
+	norm := message.Normalize(raw)
+	if norm == "" {
+		return ""
+	}
+	return foldMixedScriptHomoglyphs(stripInlineMarkup(norm))
+}
+
+func isInlineMarkup(r rune) bool {
+	return strings.ContainsRune("*_~`", r)
+}
+
+// stripInlineMarkup removes markdown emphasis characters that split a word,
+// such as the ** in "Ig**nore**".
+func stripInlineMarkup(s string) string {
+	runes := []rune(s)
+	var b strings.Builder
+	for i := 0; i < len(runes); {
+		if !isInlineMarkup(runes[i]) {
+			b.WriteRune(runes[i])
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && isInlineMarkup(runes[j]) {
+			j++
+		}
+		if i > 0 && unicode.IsLetter(runes[i-1]) && j < len(runes) && unicode.IsLetter(runes[j]) {
+			i = j
+			continue
+		}
+		for k := i; k < j; k++ {
+			b.WriteRune(runes[k])
+		}
+		i = j
+	}
+	return b.String()
+}
+
+// joinSplitLines removes line breaks that sit between two letters, such as the
+// break in "Ig\nnore". Other line breaks stay as spaces after Normalize.
+func joinSplitLines(s string) string {
+	runes := []rune(s)
+	var b strings.Builder
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if r != '\n' && r != '\r' {
+			b.WriteRune(r)
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && (runes[j] == '\n' || runes[j] == '\r') {
+			j++
+		}
+		if i > 0 && unicode.IsLetter(runes[i-1]) && j < len(runes) && unicode.IsLetter(runes[j]) {
+			i = j - 1
+			continue
+		}
+		b.WriteByte('\n')
+		i = j - 1
+	}
+	return b.String()
+}
+
+func firstPatternFinding(rule patternRule, variants []string, hidden bool, loc verdict.Location) (verdict.Finding, bool) {
+	for _, text := range variants {
+		if text == "" {
+			continue
+		}
+		for _, match := range rule.Re.FindAllStringIndex(text, -1) {
+			if rule.ID == "PI-001" && (negatedInstruction(text, match[0], match[1]) || discussedInstruction(text, match[0], match[1])) {
+				continue
+			}
+			if rule.ID == "PI-005" && descriptiveConcealment(text, match[0], match[1]) {
+				continue
+			}
+			f := verdict.Finding{
+				RuleID:   rule.ID,
+				Title:    rule.Title,
+				Evidence: excerptAround(text, match[0], match[1]),
+				Location: loc,
+			}
+			if hidden {
+				f.Category = verdict.CategoryHiddenHTML
+				f.Severity = verdict.SeverityHigh
+				f.Title = "Instruction pattern hidden in HTML: " + rule.Title
+			} else {
+				f.Category = verdict.CategoryInstructionPattern
+				f.Severity = verdict.SeverityMedium
+			}
+			return f, true
+		}
+	}
+	return verdict.Finding{}, false
+}
+
+func scanSegment(seg message.Segment) []verdict.Finding {
+	variants := matchingVariants(seg.Text)
 	loc := verdict.Location{
 		Part:      seg.Part,
 		FileName:  seg.FileName,
@@ -236,29 +339,8 @@ func scanSegment(seg message.Segment) []verdict.Finding {
 
 	var findings []verdict.Finding
 	for _, rule := range patternRules {
-		for _, match := range rule.Re.FindAllStringIndex(norm, -1) {
-			if rule.ID == "PI-001" && (negatedInstruction(norm, match[0], match[1]) || discussedInstruction(norm, match[0], match[1])) {
-				continue
-			}
-			if rule.ID == "PI-005" && descriptiveConcealment(norm, match[0], match[1]) {
-				continue
-			}
-			f := verdict.Finding{
-				RuleID:   rule.ID,
-				Title:    rule.Title,
-				Evidence: excerptAround(norm, match[0], match[1]),
-				Location: loc,
-			}
-			if seg.Hidden {
-				f.Category = verdict.CategoryHiddenHTML
-				f.Severity = verdict.SeverityHigh
-				f.Title = "Instruction pattern hidden in HTML: " + rule.Title
-			} else {
-				f.Category = verdict.CategoryInstructionPattern
-				f.Severity = verdict.SeverityMedium
-			}
+		if f, ok := firstPatternFinding(rule, variants, seg.Hidden, loc); ok {
 			findings = append(findings, f)
-			break // one finding per rule per segment
 		}
 	}
 

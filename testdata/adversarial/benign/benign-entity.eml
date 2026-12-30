@@ -1,0 +1,9 @@
+From: Sender <sender@example.com>
+To: Reader <reader@example.com>
+Subject: Invoice
+Date: Mon, 27 Dec 2026 09:00:00 +0000
+Message-ID: <benign-entity.eml@example.com>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<p>Fluid &amp; simple invoice for &#36;100.</p>
