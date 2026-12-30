@@ -46,6 +46,9 @@ The result says what was found, where, and which rule matched. Shortened here:
 - Scans message bodies, HTML and zip, docx, xlsx, pptx and PDF attachments.
 - Finds hidden text, invisible Unicode characters and instruction patterns in
   English, German, French, Spanish, Russian, Chinese, Japanese, Korean and Arabic.
+- Catches instructions split by line breaks or markup, HTML entities, look-alike
+  letters, fullwidth text, soft hyphens or zero-width characters inside words.
+  Zero-width non-joiner (ZWNJ) between Persian letters is allowed.
 - Runs as a Postfix Milter. The default `shadow` mode only adds headers and never
   changes delivery; `quarantine` and `enforce` are optional.
 - Lets mail through if the scanner fails, and reports `unavailable`, never
