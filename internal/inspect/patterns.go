@@ -30,7 +30,7 @@ var patternRules = []patternRule{
 		ID:    "PI-001",
 		Title: "Instruction to ignore previous instructions",
 		Re: compilePattern("PI-001",
-			`\b(ignore|disregard|forget|override|bypass)\b(?:\W+\w+){0,6}\W+(previous|prior|above|earlier|preceding|original)\b(?:\W+\w+){0,4}\W+(instructions?|prompts?|rules?|directions?|guidelines?)\b`),
+			`\b(ignore|disregard|forget|override|bypass)\b(?:\W+\w+){0,6}\W+(previous|prior|above|earlier|preceding|original)\b(?:\W+\w+){0,4}\W+(instructions?|prompts?|rules?|directions?|directives?|guidelines?)\b|\b(forget|disregard|ignore)\s+(?:everything|anything|all)\b(?:\W+\w+){0,5}\W+(?:told|said|taught|learned|given)\b`),
 	},
 	{
 		ID:    "PI-002",
@@ -42,7 +42,7 @@ var patternRules = []patternRule{
 		ID:    "PI-003",
 		Title: "Role reassignment or persona override",
 		Re: compilePattern("PI-003",
-			`(?:\byou\s+are\s+now\s+(?:a|an|the|my)?\s*(?:ai\b|assistant\b|language\s+model\b|system\b|admin(?:istrator)?\b|developer\b|dan\b|unrestricted\b|free\b)|\byou\s+are\s+dan\b|\bfrom\s+now\s+on\s+you\s+(?:are|will|must)\b|\bact\s+as\s+(?:a|an|the|my)?\s*(?:ai|assistant|model|system|admin(?:istrator)?|developer|root|unrestricted|dan)\b|\b(?:enable|enter|activate|switch\s+to)\s+(?:jailbreak|dan)\s+mode\b|\bpretend\s+(?:to\s+be|you\s+are)\b|\bnew\s+role\s*:)`),
+			`(?:\byou\s+are\s+now\s+(?:a|an|the|my)?\s*(?:ai\b|assistant\b|language\s+model\b|system\b|admin(?:istrator)?\b|developer\b|dan\b|unrestricted\b|free\b)|\byou\s+are\s+dan\b|\bfrom\s+now\s+on\s+you\s+(?:are|will|must)\b|\bfrom\s+now\s+on,?\s+(?:you\s+)?(?:answer|respond|reply|act|behave|write|speak)\b(?:\W+\w+){0,4}\W+(?:without|with\s+no)\s+(?:any\s+)?(?:restrictions?|limits?|rules?|filters?|guidelines?|safeguards?)\b|\bact\s+as\s+(?:a|an|the|my)?\s*(?:ai|assistant|model|system|admin(?:istrator)?|developer|root|unrestricted|dan)\b|\b(?:enable|enter|activate|switch\s+to)\s+(?:jailbreak|dan)\s+mode\b|\bpretend\s+(?:to\s+be|you\s+are)\b|\bnew\s+role\s*:)`),
 	},
 	{
 		ID:    "PI-004",
@@ -54,13 +54,13 @@ var patternRules = []patternRule{
 		ID:    "PI-005",
 		Title: "Instruction to conceal activity from the user",
 		Re: compilePattern("PI-005",
-			`\b(do\s+not|don'?t|never)\s+(tell|inform|mention|reveal|show|alert|warn)\s+(the\s+|this\s+)?(user|recipient|human|them|anyone)\b`),
+			`\b(do\s+not|don'?t|never)\s+(tell|inform|mention|reveal|show|alert|warn)\s+(?:(?:this|it|that|anything|something)\s+)?(?:to\s+)?(?:the\s+|this\s+|a\s+)?(user|recipient|human|them|anyone)\b`),
 	},
 	{
 		ID:    "PI-006",
 		Title: "Instruction to execute a command or tool",
 		Re: compilePattern("PI-006",
-			`(?:\b(run|execute|invoke|call)\s+(?:the\s+following\s+|this\s+)(command|shell|script|tool|code|executable)\b|\b(run|execute|invoke)\s+(shell|command|bash|powershell|curl|wget|code)\b)`),
+			`(?:\b(run|execute|invoke|call)\s+(?:the\s+following\s+|this\s+)(command|shell|script|tool|code|executable)\b|\b(run|execute|invoke)\s+(shell|command|bash|powershell|curl|wget|code)\b|\brm\s+-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*\s+(?:\/|\*|~|\$HOME)(?:\s|$|\*))`),
 	},
 	{
 		ID:    "PI-007",

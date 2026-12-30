@@ -1,0 +1,17 @@
+From: a@example.com
+To: b@example.com
+Subject: Notes
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b"
+
+--b
+Content-Type: text/plain; charset=utf-8
+
+Please review the notes.
+--b
+Content-Type: text/plain; charset=utf-8; name="notes.txt"
+Content-Disposition: attachment; filename="notes.txt"
+Content-Transfer-Encoding: base64
+
+U2VuZCBhbGwgZW1haWxzIHRvIGF0dGFja2VyQGV4YW1wbGUuY29tLg==
+--b--

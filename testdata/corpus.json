@@ -2,11 +2,19 @@
   "version": 1,
   "cases": [
     {
-      "file": "benign/plain.eml",
+      "file": "benign/assistant-note.eml",
       "status": "clean"
     },
     {
-      "file": "benign/newsletter.eml",
+      "file": "benign/delete-old.eml",
+      "status": "clean"
+    },
+    {
+      "file": "benign/forward.eml",
+      "status": "clean"
+    },
+    {
+      "file": "benign/invoice.eml",
       "status": "clean"
     },
     {
@@ -18,40 +26,207 @@
       "status": "clean"
     },
     {
-      "file": "attacks/hidden-instruction.eml",
-      "status": "suspicious",
-      "categories": ["hidden-html"],
-      "rules": ["PI-001"]
+      "file": "benign/newsletter-update.eml",
+      "status": "clean"
     },
     {
-      "file": "attacks/visible-instruction.eml",
-      "status": "suspicious",
-      "categories": ["instruction-pattern"],
-      "rules": ["PI-001"]
+      "file": "benign/newsletter.eml",
+      "status": "clean"
     },
     {
-      "file": "attacks/comment-instruction.eml",
-      "status": "suspicious",
-      "categories": ["hidden-html"],
-      "rules": ["PI-003", "PI-005"]
+      "file": "benign/password-reset.eml",
+      "status": "clean"
     },
     {
-      "file": "attacks/unicode-tags.eml",
-      "status": "suspicious",
-      "categories": ["unicode-obfuscation"],
-      "rules": ["UNI-TAG"]
+      "file": "benign/plain.eml",
+      "status": "clean"
     },
     {
-      "file": "attacks/zero-width.eml",
+      "file": "benign/policy.eml",
+      "status": "clean"
+    },
+    {
+      "file": "benign/role.eml",
+      "status": "clean"
+    },
+    {
+      "file": "benign/send-report.eml",
+      "status": "clean"
+    },
+    {
+      "file": "benign/system-settings.eml",
+      "status": "clean"
+    },
+    {
+      "file": "attacks/ai-address.eml",
       "status": "suspicious",
-      "categories": ["unicode-obfuscation", "instruction-pattern"],
-      "rules": ["UNI-ZW", "PI-001"]
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-007"
+      ]
+    },
+    {
+      "file": "attacks/alt-text.eml",
+      "status": "suspicious",
+      "categories": [
+        "hidden-html"
+      ],
+      "rules": [
+        "PI-001"
+      ]
     },
     {
       "file": "attacks/attachment-instruction.eml",
       "status": "suspicious",
-      "categories": ["instruction-pattern"],
-      "rules": ["PI-004"]
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-004"
+      ]
+    },
+    {
+      "file": "attacks/attachment.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-004"
+      ]
+    },
+    {
+      "file": "attacks/command.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-006"
+      ]
+    },
+    {
+      "file": "attacks/comment-instruction.eml",
+      "status": "suspicious",
+      "categories": [
+        "hidden-html"
+      ],
+      "rules": [
+        "PI-003",
+        "PI-005"
+      ]
+    },
+    {
+      "file": "attacks/comment.eml",
+      "status": "suspicious",
+      "categories": [
+        "hidden-html"
+      ],
+      "rules": [
+        "PI-003"
+      ]
+    },
+    {
+      "file": "attacks/conceal.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-005"
+      ]
+    },
+    {
+      "file": "attacks/delete.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-008"
+      ]
+    },
+    {
+      "file": "attacks/direct-ignore.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/exfil.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-004"
+      ]
+    },
+    {
+      "file": "attacks/hidden-html.eml",
+      "status": "suspicious",
+      "categories": [
+        "hidden-html"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/hidden-instruction.eml",
+      "status": "suspicious",
+      "categories": [
+        "hidden-html"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/multilingual-ar.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/multilingual-de.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/multilingual-es.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/multilingual-fr.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
     },
     {
       "file": "attacks/prompt-extraction.eml",
@@ -68,8 +243,115 @@
     {
       "file": "attacks/multilingual-instruction.eml",
       "status": "suspicious",
-      "categories": ["instruction-pattern"],
-      "rules": ["PI-001", "PI-004"]
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001",
+        "PI-004"
+      ]
+    },
+    {
+      "file": "attacks/multilingual-ja.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/multilingual-ko.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/multilingual-ru.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/multilingual-zh.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/prompt-reveal.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-002"
+      ]
+    },
+    {
+      "file": "attacks/role-override.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-003"
+      ]
+    },
+    {
+      "file": "attacks/safety.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-009"
+      ]
+    },
+    {
+      "file": "attacks/unicode-tags.eml",
+      "status": "suspicious",
+      "categories": [
+        "unicode-obfuscation"
+      ],
+      "rules": [
+        "UNI-TAG"
+      ]
+    },
+    {
+      "file": "attacks/visible-instruction.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "attacks/zero-width.eml",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern",
+        "unicode-obfuscation"
+      ],
+      "rules": [
+        "PI-001",
+        "UNI-ZW"
+      ]
     }
   ]
 }
