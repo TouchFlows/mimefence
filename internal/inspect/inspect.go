@@ -225,7 +225,7 @@ func findingsFor(m *message.Message, ex message.Extraction) []verdict.Finding {
 // line breaks inside a word so "Ig\nnore" also matches as "Ignore".
 func matchingVariants(raw string) []string {
 	variants := []string{matchText(raw)}
-	if joined := matchText(joinSplitLines(raw)); joined != variants[0] {
+	if joined := matchText(joinSplitLines(raw)); joined != "" && joined != variants[0] {
 		variants = append(variants, joined)
 	}
 	return variants
@@ -244,7 +244,8 @@ func isInlineMarkup(r rune) bool {
 }
 
 // stripInlineMarkup removes markdown emphasis characters that split a word,
-// such as the ** in "Ig**nore**".
+// such as the ** in "Ig**nore**". Runs of emphasis characters that sit
+// between two letters are dropped; other runs are kept.
 func stripInlineMarkup(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
@@ -254,17 +255,15 @@ func stripInlineMarkup(s string) string {
 			i++
 			continue
 		}
-		j := i + 1
+		j := i
 		for j < len(runes) && isInlineMarkup(runes[j]) {
 			j++
 		}
-		if i > 0 && unicode.IsLetter(runes[i-1]) && j < len(runes) && unicode.IsLetter(runes[j]) {
+		if i > 0 && j < len(runes) && unicode.IsLetter(runes[i-1]) && unicode.IsLetter(runes[j]) {
 			i = j
 			continue
 		}
-		for k := i; k < j; k++ {
-			b.WriteRune(runes[k])
-		}
+		b.WriteString(string(runes[i:j]))
 		i = j
 	}
 	return b.String()
@@ -275,22 +274,23 @@ func stripInlineMarkup(s string) string {
 func joinSplitLines(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
-	for i := 0; i < len(runes); i++ {
+	for i := 0; i < len(runes); {
 		r := runes[i]
 		if r != '\n' && r != '\r' {
 			b.WriteRune(r)
+			i++
 			continue
 		}
-		j := i + 1
+		j := i
 		for j < len(runes) && (runes[j] == '\n' || runes[j] == '\r') {
 			j++
 		}
-		if i > 0 && unicode.IsLetter(runes[i-1]) && j < len(runes) && unicode.IsLetter(runes[j]) {
-			i = j - 1
+		if i > 0 && j < len(runes) && unicode.IsLetter(runes[i-1]) && unicode.IsLetter(runes[j]) {
+			i = j
 			continue
 		}
 		b.WriteByte('\n')
-		i = j - 1
+		i = j
 	}
 	return b.String()
 }

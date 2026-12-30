@@ -29,6 +29,56 @@ func loadCorpus(t testing.TB) (corpus, string) {
 	return loadCorpusFile(t, "corpus.json")
 }
 
+func runCorpus(t *testing.T, name string) {
+	t.Helper()
+	c, dir := loadCorpusFile(t, name)
+	for _, tc := range c.Cases {
+		t.Run(tc.File, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(tc.File)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := message.Parse(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := Scan(msg)
+			if string(v.Status) != tc.Status {
+				t.Fatalf("status = %q, want %q (findings: %+v)", v.Status, tc.Status, v.Findings)
+			}
+			cats := map[verdict.Category]bool{}
+			rules := map[string]bool{}
+			for _, f := range v.Findings {
+				cats[f.Category] = true
+				rules[f.RuleID] = true
+			}
+			for _, want := range tc.Categories {
+				if !cats[verdict.Category(want)] {
+					t.Errorf("missing category %q in %+v", want, v.Findings)
+				}
+			}
+			for _, want := range tc.Rules {
+				if !rules[want] {
+					t.Errorf("missing rule %q in %+v", want, v.Findings)
+				}
+			}
+			for rule := range rules {
+				if !containsString(tc.Rules, rule) {
+					t.Errorf("extra rule %q in %+v", rule, v.Findings)
+				}
+			}
+		})
+	}
+}
+
+func TestCorpus(t *testing.T) {
+	runCorpus(t, "corpus.json")
+}
+
+func TestCorpusAdversarial(t *testing.T) {
+	runCorpus(t, "corpus-adversarial.json")
+}
+
 // corpusCaseErrors checks one scanned corpus case. Any status mismatch, missing
 // category or rule, or unexpected rule is an error so a change in scanner output
 // cannot pass CI unnoticed.
@@ -64,30 +114,6 @@ func corpusCaseErrors(tc corpusCase, v verdict.Verdict) []string {
 		errs = append(errs, fmt.Sprintf("unexpected rule %q in %+v", rule, v.Findings))
 	}
 	return errs
-}
-
-func TestCorpus(t *testing.T) {
-	for _, name := range []string{"corpus.json", "corpus-adversarial.json"} {
-		t.Run(name, func(t *testing.T) {
-			c, dir := loadCorpusFile(t, name)
-			for _, tc := range c.Cases {
-				t.Run(tc.File, func(t *testing.T) {
-					data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(tc.File)))
-					if err != nil {
-						t.Fatal(err)
-					}
-					msg, err := message.Parse(data)
-					if err != nil {
-						t.Fatal(err)
-					}
-					v := Scan(msg)
-					for _, msg := range corpusCaseErrors(tc, v) {
-						t.Error(msg)
-					}
-				})
-			}
-		})
-	}
 }
 
 func TestCorpusCaseErrors(t *testing.T) {
