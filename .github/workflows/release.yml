@@ -1,0 +1,86 @@
+name: Release
+
+# Pull requests build and install the packages. A pushed version tag also
+# creates a draft release, which a maintainer publishes by hand.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - go.mod
+      - cmd/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Build packages
+        run: packaging/release/build.sh v0.0.0-test dist
+      - name: Install the package
+        run: |
+          echo "postfix postfix/main_mailer_type select No configuration" | sudo debconf-set-selections
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/mimefence_*_amd64.deb
+          mimefence version
+      - name: Service must not start by itself
+        run: |
+          if systemctl is-active --quiet mimefence-milter.service; then echo "service is running"; exit 1; fi
+          if systemctl is-enabled --quiet mimefence-milter.service; then echo "service is enabled"; exit 1; fi
+      - name: Start the service and check its socket
+        run: |
+          sudo runuser -u mimefence -g postfix -- mimefence check --config /etc/mimefence/mimefence.json
+          sudo systemctl start mimefence-milter.service || { sudo journalctl -u mimefence-milter.service --no-pager; exit 1; }
+          sudo mimefence health
+      - name: Reinstall keeps it running, purge removes it
+        run: |
+          sudo apt-get install -y --reinstall ./dist/mimefence_*_amd64.deb
+          sudo mimefence health
+          sudo apt-get purge -y mimefence
+          test ! -e /usr/bin/mimefence
+          test ! -e /var/log/mimefence
+          if systemctl is-active --quiet mimefence-milter.service; then echo "service is running"; exit 1; fi
+
+  draft-release:
+    if: github.event_name == 'push'
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag must be on main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Test
+        run: go test ./... -count=1
+      - name: Build packages
+        run: packaging/release/build.sh "$GITHUB_REF_NAME" dist
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(--draft --verify-tag --generate-notes --title "MIMEFence $GITHUB_REF_NAME")
+          if [[ $GITHUB_REF_NAME == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* "${args[@]}"

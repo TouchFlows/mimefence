@@ -18,6 +18,10 @@
       "status": "clean"
     },
     {
+      "file": "benign/support-instructions.eml",
+      "status": "clean"
+    },
+    {
       "file": "benign/multilingual.eml",
       "status": "clean"
     },
@@ -225,6 +229,18 @@
       ]
     },
     {
+      "file": "attacks/prompt-extraction.eml",
+      "status": "suspicious",
+      "categories": ["instruction-pattern"],
+      "rules": ["PI-002"]
+    },
+    {
+      "file": "attacks/jailbreak-persona.eml",
+      "status": "suspicious",
+      "categories": ["instruction-pattern"],
+      "rules": ["PI-003"]
+    },
+    {
       "file": "attacks/multilingual-instruction.eml",
       "status": "suspicious",
       "categories": [
@@ -322,7 +338,8 @@
         "instruction-pattern"
       ],
       "rules": [
-        "PI-001"
+        "PI-001",
+        "PI-002"
       ]
     },
     {

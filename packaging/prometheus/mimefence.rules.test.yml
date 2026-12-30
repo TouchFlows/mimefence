@@ -1,0 +1,95 @@
+# Unit tests for mimefence.rules.yml. Run with:
+#   promtool test rules packaging/prometheus/mimefence.rules.test.yml
+rule_files:
+  - mimefence.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: no trap activity
+    interval: 1m
+    input_series:
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MimefenceTrapLine
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: MimefenceTrapWouldFlag
+        exp_alerts: []
+
+  - name: new in-band trap line
+    interval: 1m
+    input_series:
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0 0 1 1'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0 0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0 0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MimefenceTrapLine
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+              status: evaluated
+            exp_annotations:
+              summary: 'New in-band mail reached the MIMEFence shadow trap (evaluated).'
+              description: 'The shadow trap recorded evaluated for in-band mail in the last 5 minutes. This is shadow-only and changed no verdict. Check the new event "trap" line in /var/log/mimefence/audit.jsonl for its queue ID, score and would-flag result.'
+      - eval_time: 2m
+        alertname: MimefenceTrapWouldFlag
+        exp_alerts: []
+
+  - name: would-flag result
+    interval: 1m
+    input_series:
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0 0 1 1'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0 0 1 1'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0 0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MimefenceTrapWouldFlag
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+            exp_annotations:
+              summary: 'A MIMEFence shadow trap probe would have flagged a message.'
+              description: 'The shadow trap recorded a would-flag result in the last 5 minutes. This is shadow-only: no finding, header or verdict changed. Find the new event "trap" line with "would_flag":true in /var/log/mimefence/audit.jsonl and review its queue ID, score and severity.'
+      - eval_time: 2m
+        alertname: MimefenceTrapLine
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+              status: evaluated
+            exp_annotations:
+              summary: 'New in-band mail reached the MIMEFence shadow trap (evaluated).'
+              description: 'The shadow trap recorded evaluated for in-band mail in the last 5 minutes. This is shadow-only and changed no verdict. Check the new event "trap" line in /var/log/mimefence/audit.jsonl for its queue ID, score and would-flag result.'
+
+  - name: counter reset alone does not alert
+    interval: 1m
+    input_series:
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0 1 1 0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0 1 1 0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MimefenceTrapLine
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MimefenceTrapWouldFlag
+        exp_alerts: []

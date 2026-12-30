@@ -4,6 +4,7 @@ package policy
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -112,12 +113,104 @@ func ModeRank(mode string) int {
 	}
 }
 
-// RecipientRule maps a recipient pattern to a mode.
+// RecipientRule maps a recipient pattern to a mode and optional block overrides.
 // Pattern may be an exact address (user@example.com), a domain (@example.com
 // or *@example.com), or "*" for any recipient. Matching is case-insensitive.
+// BlockMinSeverity and BlockRules override the global settings for matching
+// recipients; an empty value means use the global setting.
 type RecipientRule struct {
-	Pattern string
-	Mode    string
+	Pattern          string
+	Mode             string
+	BlockMinSeverity string
+	BlockRules       []string
+}
+
+// RecipientResolution is the effective mode and block settings for a message.
+type RecipientResolution struct {
+	Mode             string
+	BlockMinSeverity string
+	BlockRules       []string
+}
+
+// ResolveRecipientPolicy determines the effective scan mode and block settings
+// for a message given its recipients and ordered per-recipient rules. The first
+// matching rule wins for a single recipient; across recipients the most
+// restrictive mode wins, and its block overrides are used. An empty rule list
+// returns the defaults. If all recipients resolve to skip, Mode is "".
+func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultMode, defaultMinSeverity string, defaultBlockRules []string) RecipientResolution {
+	result := RecipientResolution{
+		Mode:             defaultMode,
+		BlockMinSeverity: defaultMinSeverity,
+		BlockRules:       append([]string(nil), defaultBlockRules...),
+	}
+	if len(rules) == 0 || len(recipients) == 0 {
+		return result
+	}
+	bestRank := ModeRank(result.Mode)
+	bestSeverityRank := severityRank(result.BlockMinSeverity)
+	bestFromRule := false
+	hasScan := false
+	best := result
+	for _, rcpt := range recipients {
+		r := normalizeRecipient(rcpt)
+		var matched *RecipientRule
+		for i := range rules {
+			if matchPattern(rules[i].Pattern, r) {
+				matched = &rules[i]
+				break
+			}
+		}
+		candidateMode := defaultMode
+		candidateMin := defaultMinSeverity
+		candidateRules := append([]string(nil), defaultBlockRules...)
+		candidateFromRule := false
+		if matched != nil {
+			if strings.TrimSpace(matched.Mode) != "" {
+				candidateMode = matched.Mode
+				candidateFromRule = true
+			}
+			if strings.TrimSpace(matched.BlockMinSeverity) != "" {
+				candidateMin = matched.BlockMinSeverity
+				candidateFromRule = true
+			}
+			if matched.BlockRules != nil {
+				candidateRules = append([]string(nil), matched.BlockRules...)
+				candidateFromRule = true
+			}
+		}
+		if candidateMode == ModeSkip {
+			continue
+		}
+		hasScan = true
+		modeRank := ModeRank(candidateMode)
+		severityRankValue := severityRank(candidateMin)
+		// A matched rule's block overrides apply even when its mode rank
+		// equals the default mode rank. Across matched rules, the most
+		// restrictive severity wins.
+		replace := false
+		switch {
+		case modeRank > bestRank:
+			replace = true
+		case modeRank == bestRank && candidateFromRule && !bestFromRule:
+			replace = true
+		case modeRank == bestRank && candidateFromRule == bestFromRule && severityRankValue > bestSeverityRank:
+			replace = true
+		}
+		if replace {
+			best = RecipientResolution{
+				Mode:             candidateMode,
+				BlockMinSeverity: candidateMin,
+				BlockRules:       candidateRules,
+			}
+			bestRank = modeRank
+			bestSeverityRank = severityRankValue
+			bestFromRule = candidateFromRule
+		}
+	}
+	if !hasScan {
+		return RecipientResolution{Mode: "", BlockMinSeverity: defaultMinSeverity, BlockRules: append([]string(nil), defaultBlockRules...)}
+	}
+	return best
 }
 
 // ResolveRecipientMode determines the effective scan mode for a message given
@@ -228,6 +321,16 @@ var knownRuleIDs = map[string]bool{
 	"PI-007": true, "PI-008": true, "PI-009": true,
 	"UNI-BIDI": true, "UNI-TAG": true, "UNI-ZW": true,
 	"CLF-001": true, "CLF-002": true, "TRP-001": true,
+}
+
+// KnownRuleIDs returns the known scanner rule IDs in sorted order.
+func KnownRuleIDs() []string {
+	ids := make([]string, 0, len(knownRuleIDs))
+	for id := range knownRuleIDs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // RuleIDWarnings returns a warning for each duplicate or unknown rule ID in

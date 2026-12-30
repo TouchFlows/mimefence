@@ -1,0 +1,14 @@
+From: Support <support@example.com>
+To: Customer <customer@example.com>
+Subject: Your support case
+Date: Mon, 27 Dec 2026 09:30:00 +0000
+Message-ID: <support-instructions-001@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hello,
+
+Please follow the instructions in the attached guide to enable developer mode in the app settings. The support team can show the steps on the portal if you need help.
+
+Regards,
+Support

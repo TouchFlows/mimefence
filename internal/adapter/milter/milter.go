@@ -21,6 +21,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -211,7 +212,18 @@ var scanDurationBucketsMs = []float64{10, 50, 100, 250, 500, 1000, 2500, 5000, 1
 
 const scanDurationBucketCount = 11 // len(scanDurationBucketsMs) + 1
 
-// metrics holds atomic counters for server observations.
+type ruleMatchKey struct {
+	mode   string
+	ruleID string
+}
+
+type decisionKey struct {
+	mode     string
+	decision string
+}
+
+// metrics holds atomic counters for server observations and a mutex-protected
+// set of labeled counters.
 type metrics struct {
 	scans           uint64
 	clean           uint64
@@ -223,12 +235,30 @@ type metrics struct {
 	durationCount   uint64
 	durationSumMs   uint64
 	durationBuckets [scanDurationBucketCount]uint64
+
+	mu          sync.Mutex
+	ruleMatches map[ruleMatchKey]uint64
+	decisions   map[decisionKey]uint64
 }
 
 // DurationBucket is one scan-duration histogram bucket.
 type DurationBucket struct {
 	UpperBoundMs float64
 	Count        uint64
+}
+
+// RuleMatchCount is one mode/rule match counter.
+type RuleMatchCount struct {
+	Mode   string
+	RuleID string
+	Count  uint64
+}
+
+// DecisionCount is one mode/decision counter.
+type DecisionCount struct {
+	Mode     string
+	Decision string
+	Count    uint64
 }
 
 // Metrics is a snapshot of server counters.
@@ -243,6 +273,8 @@ type Metrics struct {
 	DurationCount   uint64
 	DurationSumMs   uint64
 	DurationBuckets []DurationBucket
+	RuleMatches     []RuleMatchCount
+	Decisions       []DecisionCount
 }
 
 // recordDuration adds one scan duration to the histogram.
@@ -269,7 +301,10 @@ func New(cfg Config) (*Server, error) {
 	if err := normalizeConfig(&cfg); err != nil {
 		return nil, err
 	}
-	srv := &Server{cfg: cfg, metrics: metrics{}}
+	srv := &Server{cfg: cfg, metrics: metrics{
+		ruleMatches: make(map[ruleMatchKey]uint64),
+		decisions:   make(map[decisionKey]uint64),
+	}}
 	srv.rt.Store(runtimeFrom(cfg))
 	return srv, nil
 }
@@ -287,6 +322,9 @@ func normalizeConfig(cfg *Config) error {
 		}
 		if !policy.ValidRecipientMode(rp.Mode) {
 			return fmt.Errorf("invalid recipient mode %q for pattern %q", rp.Mode, rp.Pattern)
+		}
+		if rp.BlockMinSeverity != "" && rp.BlockMinSeverity != string(verdict.SeverityMedium) && rp.BlockMinSeverity != string(verdict.SeverityHigh) {
+			return fmt.Errorf("invalid recipient block severity %q for pattern %q", rp.BlockMinSeverity, rp.Pattern)
 		}
 	}
 	if cfg.ScanTimeout < 0 {
@@ -364,6 +402,29 @@ func (s *Server) Metrics() Metrics {
 		buckets = append(buckets, DurationBucket{UpperBoundMs: bound, Count: atomic.LoadUint64(&s.metrics.durationBuckets[i])})
 	}
 	buckets = append(buckets, DurationBucket{UpperBoundMs: math.Inf(1), Count: atomic.LoadUint64(&s.metrics.durationBuckets[scanDurationBucketCount-1])})
+
+	s.metrics.mu.Lock()
+	ruleMatches := make([]RuleMatchCount, 0, len(s.metrics.ruleMatches))
+	for key, count := range s.metrics.ruleMatches {
+		ruleMatches = append(ruleMatches, RuleMatchCount{Mode: key.mode, RuleID: key.ruleID, Count: count})
+	}
+	decisions := make([]DecisionCount, 0, len(s.metrics.decisions))
+	for key, count := range s.metrics.decisions {
+		decisions = append(decisions, DecisionCount{Mode: key.mode, Decision: key.decision, Count: count})
+	}
+	s.metrics.mu.Unlock()
+	sort.Slice(ruleMatches, func(i, j int) bool {
+		if ruleMatches[i].Mode != ruleMatches[j].Mode {
+			return ruleMatches[i].Mode < ruleMatches[j].Mode
+		}
+		return ruleMatches[i].RuleID < ruleMatches[j].RuleID
+	})
+	sort.Slice(decisions, func(i, j int) bool {
+		if decisions[i].Mode != decisions[j].Mode {
+			return decisions[i].Mode < decisions[j].Mode
+		}
+		return decisions[i].Decision < decisions[j].Decision
+	})
 	return Metrics{
 		Scans:           atomic.LoadUint64(&s.metrics.scans),
 		Clean:           atomic.LoadUint64(&s.metrics.clean),
@@ -375,7 +436,45 @@ func (s *Server) Metrics() Metrics {
 		DurationCount:   atomic.LoadUint64(&s.metrics.durationCount),
 		DurationSumMs:   atomic.LoadUint64(&s.metrics.durationSumMs),
 		DurationBuckets: buckets,
+		RuleMatches:     ruleMatches,
+		Decisions:       decisions,
 	}
+}
+
+func (s *Server) recordScanMetrics(mode, decision string, findings []verdict.Finding) {
+	seen := make(map[string]struct{}, len(findings))
+	for _, finding := range findings {
+		if ruleID := metricRuleID(finding.RuleID); ruleID != "" {
+			seen[ruleID] = struct{}{}
+		}
+	}
+	s.metrics.mu.Lock()
+	defer s.metrics.mu.Unlock()
+	s.metrics.decisions[decisionKey{mode: mode, decision: decision}]++
+	for ruleID := range seen {
+		s.metrics.ruleMatches[ruleMatchKey{mode: mode, ruleID: ruleID}]++
+	}
+}
+
+// metricRuleID keeps rule-ID labels short and printable. Custom scanners could
+// return arbitrary strings; normal scanner IDs are unchanged.
+func metricRuleID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range id {
+		if b.Len() >= 64 {
+			break
+		}
+		if r < 0x20 || r == 0x7f || r > 0x7e {
+			b.WriteByte('?')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // Run listens on Config.Socket, serves until ctx is done, and removes the
@@ -606,7 +705,7 @@ func (s *session) run(ctx context.Context) error {
 					s.writeBody(data)
 				} else {
 					s.headers = nil
-					s.body.Reset()
+					s.body = bytes.Buffer{}
 					s.closeBodyFile()
 				}
 			}
@@ -873,8 +972,13 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	}
 	external := policy.ExternalInbound(boundary)
 	mode := ""
+	blockMinSeverity := rt.blockMinSeverity
+	blockRules := rt.blockRules
 	if external {
-		mode = s.effectiveMode(rt)
+		resolved := s.effectivePolicy(rt)
+		mode = resolved.Mode
+		blockMinSeverity = resolved.BlockMinSeverity
+		blockRules = resolved.BlockRules
 	}
 	scan := external && mode != "" && mode != policy.ModeSkip
 	recipients := append([]string(nil), s.recipients...)
@@ -943,7 +1047,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		if tempfail {
 			decision = policy.DecisionTempfail
 		} else {
-			blocked := v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, rt.blockMinSeverity, rt.blockRules)
+			blocked := v.Status == verdict.StatusSuspicious && policy.ShouldBlock(v.Findings, blockMinSeverity, blockRules)
 			decision = policy.DecisionFor(mode, v, blocked)
 		}
 	}
@@ -967,6 +1071,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		case verdict.StatusUnavailable:
 			atomic.AddUint64(&s.server.metrics.unavailable, 1)
 		}
+		s.server.recordScanMetrics(mode, decision, v.Findings)
 	}
 	// Apply the decision. Enforce mode rejects only suspicious mail that meets
 	// the block threshold. Quarantine mode keeps delivery and relies on the
@@ -1123,7 +1228,7 @@ func (s *session) writeBody(data []byte) {
 		if err != nil {
 			s.server.cfg.Logf("create body spill file: %v", err)
 			s.tooLarge = true
-			s.body.Reset()
+			s.body = bytes.Buffer{}
 			return
 		}
 		s.bodyFile = f
@@ -1133,7 +1238,7 @@ func (s *session) writeBody(data []byte) {
 				s.spillFailed(err)
 				return
 			}
-			s.body.Reset()
+			s.body = bytes.Buffer{}
 		}
 	}
 	if _, err := s.bodyFile.Write(data); err != nil {
@@ -1145,7 +1250,7 @@ func (s *session) spillFailed(err error) {
 	s.server.cfg.Logf("write body spill file: %v", err)
 	s.tooLarge = true
 	s.closeBodyFile()
-	s.body.Reset()
+	s.body = bytes.Buffer{}
 }
 
 func (s *session) closeBodyFile() {
@@ -1170,11 +1275,15 @@ func (s *session) rawMessage() ([]byte, error) {
 	b.WriteString("\r\n")
 	if s.bodyFile != nil {
 		if _, err := s.bodyFile.Seek(0, io.SeekStart); err != nil {
+			s.closeBodyFile()
 			return nil, fmt.Errorf("read body spill file: %w", err)
 		}
 		if _, err := io.Copy(&b, s.bodyFile); err != nil {
+			s.closeBodyFile()
 			return nil, fmt.Errorf("read body spill file: %w", err)
 		}
+		// The spill file is no longer needed once its contents are in memory.
+		s.closeBodyFile()
 		return b.Bytes(), nil
 	}
 	b.Write(s.body.Bytes())
@@ -1228,10 +1337,11 @@ func (s *session) handleRcpt(data []byte) {
 }
 
 func (s *session) effectiveMode(rt *runtimeConfig) string {
-	if len(rt.recipientPolicies) == 0 {
-		return rt.mode
-	}
-	return policy.ResolveRecipientMode(s.recipients, rt.recipientPolicies, rt.mode)
+	return s.effectivePolicy(rt).Mode
+}
+
+func (s *session) effectivePolicy(rt *runtimeConfig) policy.RecipientResolution {
+	return policy.ResolveRecipientPolicy(s.recipients, rt.recipientPolicies, rt.mode, rt.blockMinSeverity, rt.blockRules)
 }
 
 // scan runs Scan under a hard deadline. Panics and timeouts become

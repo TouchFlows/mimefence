@@ -130,6 +130,14 @@ func writeMetrics(w io.Writer, m milter.Metrics, t trap.MetricsSnapshot) {
 	fmt.Fprintf(w, "mimefence_milter_scan_duration_ms_sum %d\n", m.DurationSumMs)
 	fmt.Fprintf(w, "mimefence_milter_scan_duration_ms_count %d\n", m.DurationCount)
 
+	fmt.Fprint(w, "# HELP mimefence_milter_rule_matches_total Scanned messages with at least one finding for a rule, by mode and rule.\n# TYPE mimefence_milter_rule_matches_total counter\n")
+	for _, c := range m.RuleMatches {
+		fmt.Fprintf(w, "mimefence_milter_rule_matches_total{mode=\"%s\",rule=\"%s\"} %d\n", promLabelValue(c.Mode), promLabelValue(c.RuleID), c.Count)
+	}
+	fmt.Fprint(w, "# HELP mimefence_milter_decisions_total Milter decisions for scanned messages, by mode and decision.\n# TYPE mimefence_milter_decisions_total counter\n")
+	for _, c := range m.Decisions {
+		fmt.Fprintf(w, "mimefence_milter_decisions_total{mode=\"%s\",decision=\"%s\"} %d\n", promLabelValue(c.Mode), promLabelValue(c.Decision), c.Count)
+	}
 	fmt.Fprint(w, "# HELP mimefence_trap_outcomes_total Shadow trap outcomes by status.\n# TYPE mimefence_trap_outcomes_total counter\n")
 	for _, item := range []struct {
 		status string
@@ -161,4 +169,10 @@ func writeMetrics(w io.Writer, m milter.Metrics, t trap.MetricsSnapshot) {
 	}
 	fmt.Fprintf(w, "mimefence_trap_latency_ms_sum %d\n", t.LatencySumMs)
 	fmt.Fprintf(w, "mimefence_trap_latency_ms_count %d\n", t.LatencyCount)
+}
+
+var promLabelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+
+func promLabelValue(s string) string {
+	return promLabelEscaper.Replace(s)
 }

@@ -239,7 +239,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		RecipientPolicies: func() []policy.RecipientRule {
 			out := make([]policy.RecipientRule, 0, len(cfg.Milter.RecipientPolicies))
 			for _, p := range cfg.Milter.RecipientPolicies {
-				out = append(out, policy.RecipientRule{Pattern: p.Match, Mode: p.Mode})
+				out = append(out, policy.RecipientRule{Pattern: p.Match, Mode: p.Mode, BlockMinSeverity: p.BlockMinSeverity, BlockRules: append([]string(nil), p.BlockRules...)})
 			}
 			return out
 		}(),
@@ -347,7 +347,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 				BlockRules:        next.Milter.BlockRules,
 			}
 			for _, p := range next.Milter.RecipientPolicies {
-				out.RecipientPolicies = append(out.RecipientPolicies, policy.RecipientRule{Pattern: p.Match, Mode: p.Mode})
+				out.RecipientPolicies = append(out.RecipientPolicies, policy.RecipientRule{Pattern: p.Match, Mode: p.Mode, BlockMinSeverity: p.BlockMinSeverity, BlockRules: append([]string(nil), p.BlockRules...)})
 			}
 			if err := srv.Update(out); err != nil {
 				logger.Printf("reload config: %v", err)

@@ -1,0 +1,44 @@
+# Alerts for the MIMEFence shadow trap on ns3086 (mx1.touchflows.com).
+#
+# The trap runs in shadow mode only. It records metrics and audit lines for
+# clean messages in the near-miss band and never changes a verdict, header or
+# decision. The mimefence scrape job on Prometheus collects these counters
+# every 60s.
+#
+# The rules use delta() instead of increase() so a counter reset from a
+# service restart does not look like a new trap result.
+groups:
+  - name: mimefence-trap
+    rules:
+      - alert: MimefenceTrapWouldFlag
+        # Any new would-flag result, medium or high. The sum drops the
+        # metric's own severity label (the would-be severity) so it does not
+        # clash with the alert severity label.
+        expr: sum(delta(mimefence_trap_would_flag_total{job="mimefence"}[5m])) > 0
+        labels:
+          severity: warning
+          service: mimefence
+        annotations:
+          summary: >-
+            A MIMEFence shadow trap probe would have flagged a message.
+          description: >-
+            The shadow trap recorded a would-flag result in the last 5
+            minutes. This is shadow-only: no finding, header or verdict
+            changed. Find the new event "trap" line with "would_flag":true in
+            /var/log/mimefence/audit.jsonl and review its queue ID, score and
+            severity.
+      - alert: MimefenceTrapLine
+        # Any new in-band trap line: evaluated, skipped, timeout, error or
+        # queue_full. The status label separates alerts by outcome.
+        expr: sum by (status) (delta(mimefence_trap_outcomes_total{job="mimefence"}[5m])) > 0
+        labels:
+          severity: warning
+          service: mimefence
+        annotations:
+          summary: >-
+            New in-band mail reached the MIMEFence shadow trap ({{ $labels.status }}).
+          description: >-
+            The shadow trap recorded {{ $labels.status }} for in-band mail in
+            the last 5 minutes. This is shadow-only and changed no verdict.
+            Check the new event "trap" line in /var/log/mimefence/audit.jsonl
+            for its queue ID, score and would-flag result.

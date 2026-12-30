@@ -31,6 +31,14 @@ func TestWriteMetrics(t *testing.T) {
 			{UpperBoundMs: 1000, Count: 0},
 			{UpperBoundMs: 30000, Count: 1},
 		},
+		RuleMatches: []milter.RuleMatchCount{
+			{Mode: "enforce", RuleID: "PI-001", Count: 1},
+			{Mode: "shadow", RuleID: "PI-001", Count: 2},
+		},
+		Decisions: []milter.DecisionCount{
+			{Mode: "enforce", Decision: "reject", Count: 1},
+			{Mode: "shadow", Decision: "continue", Count: 3},
+		},
 	}
 	trapSnap := trap.MetricsSnapshot{
 		Evaluated:          3,
@@ -66,6 +74,10 @@ func TestWriteMetrics(t *testing.T) {
 		"mimefence_milter_scan_duration_ms_bucket{le=\"30000\"} 3\n",
 		"mimefence_milter_scan_duration_ms_sum 1065\n",
 		"mimefence_milter_scan_duration_ms_count 3\n",
+		`mimefence_milter_rule_matches_total{mode="enforce",rule="PI-001"} 1` + "\n",
+		`mimefence_milter_rule_matches_total{mode="shadow",rule="PI-001"} 2` + "\n",
+		`mimefence_milter_decisions_total{mode="enforce",decision="reject"} 1` + "\n",
+		`mimefence_milter_decisions_total{mode="shadow",decision="continue"} 3` + "\n",
 		"mimefence_trap_outcomes_total{status=\"evaluated\"} 3\n",
 		"mimefence_trap_outcomes_total{status=\"skipped\"} 1\n",
 		"mimefence_trap_outcomes_total{status=\"timeout\"} 1\n",
@@ -81,6 +93,24 @@ func TestWriteMetrics(t *testing.T) {
 		"mimefence_trap_latency_ms_bucket{le=\"5000\"} 5\n",
 		"mimefence_trap_latency_ms_sum 1065\n",
 		"mimefence_trap_latency_ms_count 5\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("metrics output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestWriteMetricsEscapesLabels(t *testing.T) {
+	m := milter.Metrics{
+		RuleMatches: []milter.RuleMatchCount{{Mode: `sh\adow`, RuleID: "PI-\"1\"\n", Count: 1}},
+		Decisions:   []milter.DecisionCount{{Mode: "shadow", Decision: "continue", Count: 1}},
+	}
+	var b strings.Builder
+	writeMetrics(&b, m, trap.MetricsSnapshot{})
+	out := b.String()
+	for _, want := range []string{
+		`mimefence_milter_rule_matches_total{mode="sh\\adow",rule="PI-\"1\"\n"} 1` + "\n",
+		`mimefence_milter_decisions_total{mode="shadow",decision="continue"} 1` + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("metrics output missing %q:\n%s", want, out)

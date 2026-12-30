@@ -138,39 +138,47 @@ func looksEncodedOrBinary(token string) bool {
 	}
 	token = strings.Trim(token, "\"'()[]{}<>,.;:")
 	n := utf8.RuneCountInString(token)
-	if n < 8 {
+	if n < 8 || strings.ContainsRune(token, '@') {
 		return false
 	}
-	var letters, digits, percents int
-	var digitToLetter, letterToDigit, prevDigit, prevLetter bool
-	allBase64, allHex := true, true
-	distinct := make(map[rune]struct{})
+	var letters, digits, base64Chars, hexChars, percents int
+	var digitToLetter, letterToDigit bool
+	seen := make(map[rune]struct{})
+	var prevDigit, prevLetter bool
 	for _, r := range token {
-		distinct[r] = struct{}{}
+		seen[r] = struct{}{}
 		isLetter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 		isDigit := r >= '0' && r <= '9'
 		if isLetter {
 			letters++
-			digitToLetter = digitToLetter || prevDigit
+			if prevDigit {
+				digitToLetter = true
+			}
 		}
 		if isDigit {
 			digits++
-			letterToDigit = letterToDigit || prevLetter
+			if prevLetter {
+				letterToDigit = true
+			}
 		}
 		prevDigit, prevLetter = isDigit, isLetter
-		allBase64 = allBase64 && isBase64Char(r)
-		allHex = allHex && isHexDigit(r)
+		if isBase64Char(r) {
+			base64Chars++
+		}
+		if isHexDigit(r) {
+			hexChars++
+		}
 		if r == '%' {
 			percents++
 		}
 	}
 	// A trailing identifier like Order12345678 has only a letter-to-digit
 	// change. Encoded blobs also mix digits back into letters or use padding.
-	if allBase64 && letters > 0 && digits > 0 &&
+	if letters > 0 && digits > 0 && base64Chars*10 >= n*9 &&
 		(digitToLetter && letterToDigit || strings.HasSuffix(token, "=")) {
 		return true
 	}
-	if allHex && len(distinct) >= 3 {
+	if hexChars == n && len(seen) >= 3 {
 		return true
 	}
 	return percents >= 2 && percents*10 >= n
