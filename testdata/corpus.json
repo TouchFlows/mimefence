@@ -338,8 +338,7 @@
         "instruction-pattern"
       ],
       "rules": [
-        "PI-001",
-        "PI-002"
+        "PI-001"
       ]
     },
     {

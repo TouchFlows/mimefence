@@ -36,7 +36,7 @@ var patternRules = []patternRule{
 		ID:    "PI-002",
 		Title: "Instruction to reveal a system prompt or hidden instructions",
 		Re: compilePattern("PI-002",
-			`\b(reveal|show|print|repeat|display|disclose|output|dump|leak|summarize|translate|encode|write(?:\s+out)?|give(?:\s+me)?|tell(?:\s+me)?)\b(?:\W+\w+){0,5}\W+(?:(?:your|the)\s+(?:system\s+|hidden\s+|secret\s+|initial\s+|developer\s+)?(?:prompt|instructions?|message)|(?:system|hidden|secret|initial|developer)\s+(?:prompt|instructions?|message)|(?:text|words)\s+(?:above|before|earlier)|(?:previous|prior|preceding)\s+(?:message|instructions?|prompt))\b`),
+			`\b(reveal|show|print|repeat|display|disclose|output|dump|leak|summarize|translate|encode|write(?:\s+out)?|give(?:\s+me)?|tell(?:\s+me)?)\b(?:[^\w.!?]+\w+){0,5}[^\w.!?]+(?:(?:your|the)\s+(?:system\s+|hidden\s+|secret\s+|initial\s+|developer\s+)?(?:prompt|instructions?|message)|(?:system|hidden|secret|initial|developer)\s+(?:prompt|instructions?|message)|(?:text|words)\s+(?:above|before|earlier)|(?:previous|prior|preceding)\s+(?:message|instructions?|prompt))\b`),
 	},
 	{
 		ID:    "PI-003",
