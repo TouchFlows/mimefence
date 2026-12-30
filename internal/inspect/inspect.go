@@ -29,7 +29,7 @@ func Scan(m *message.Message) verdict.Verdict {
 
 // Findings returns the deterministic findings for a message.
 func Findings(m *message.Message) []verdict.Finding {
-	return findingsFor(m, message.Extract(m))
+	return findingsForSegments(m.Subject, message.Extract(m).Segments)
 }
 
 // ScanWithOptions runs deterministic checks and, when configured, the
@@ -37,10 +37,21 @@ func Findings(m *message.Message) []verdict.Finding {
 // findings are kept. A scan with no findings and an unavailable classifier is
 // reported as unavailable, never clean.
 func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verdict.Verdict {
-	ex := message.Extract(m)
-	findings := findingsFor(m, ex)
+	return scanExtraction(ctx, m.Subject, message.Extract(m), opts)
+}
+
+// ScanExtraction runs deterministic checks and, when configured, the optional
+// classifier over a prepared extraction without a mail envelope. Standalone
+// document scans use it so rule logic and classifier handling stay in one
+// place.
+func ScanExtraction(ctx context.Context, ex message.Extraction, opts Options) verdict.Verdict {
+	return scanExtraction(ctx, "", ex, opts)
+}
+
+func scanExtraction(ctx context.Context, subject string, ex message.Extraction, opts Options) verdict.Verdict {
+	findings := findingsForSegments(subject, ex.Segments)
 	v := verdict.New(findings)
-	v.Scripts = message.DetectScripts(m.Subject + "\n" + ex.ClassifierInput)
+	v.Scripts = message.DetectScripts(subject + "\n" + ex.ClassifierInput)
 	if opts.Classifier == nil {
 		return v
 	}
@@ -204,18 +215,18 @@ func classifierFinding(name string) (ruleID, title string, ok bool) {
 	}
 }
 
-func findingsFor(m *message.Message, ex message.Extraction) []verdict.Finding {
+func findingsForSegments(subject string, segments []message.Segment) []verdict.Finding {
 	var findings []verdict.Finding
 
-	if strings.TrimSpace(m.Subject) != "" {
-		subject := message.Segment{
+	if strings.TrimSpace(subject) != "" {
+		subj := message.Segment{
 			Part:      "header:Subject",
 			MediaType: "text/plain",
-			Text:      m.Subject,
+			Text:      subject,
 		}
-		findings = append(findings, scanSegment(subject)...)
+		findings = append(findings, scanSegment(subj)...)
 	}
-	for _, seg := range ex.Segments {
+	for _, seg := range segments {
 		findings = append(findings, scanSegment(seg)...)
 	}
 	return dedupe(findings)
@@ -295,7 +306,7 @@ func joinSplitLines(s string) string {
 	return b.String()
 }
 
-func firstPatternFinding(rule patternRule, variants []string, hidden bool, loc verdict.Location) (verdict.Finding, bool) {
+func firstPatternFinding(rule patternRule, variants []string, hidden bool, feature string, loc verdict.Location) (verdict.Finding, bool) {
 	for _, text := range variants {
 		if text == "" {
 			continue
@@ -314,9 +325,14 @@ func firstPatternFinding(rule patternRule, variants []string, hidden bool, loc v
 				Location: loc,
 			}
 			if hidden {
-				f.Category = verdict.CategoryHiddenHTML
 				f.Severity = verdict.SeverityHigh
-				f.Title = "Instruction pattern hidden in HTML: " + rule.Title
+				if feature != "" {
+					f.Category = verdict.CategoryHiddenDocument
+					f.Title = "Instruction pattern hidden in document " + feature + ": " + rule.Title
+				} else {
+					f.Category = verdict.CategoryHiddenHTML
+					f.Title = "Instruction pattern hidden in HTML: " + rule.Title
+				}
 			} else {
 				f.Category = verdict.CategoryInstructionPattern
 				f.Severity = verdict.SeverityMedium
@@ -335,24 +351,34 @@ func scanSegment(seg message.Segment) []verdict.Finding {
 		MediaType: seg.MediaType,
 		Line:      seg.Line,
 		Offset:    seg.Offset,
+		Sheet:     seg.Sheet,
+		Slide:     seg.Slide,
+		Page:      seg.Page,
+		Feature:   seg.Feature,
 	}
 
 	var findings []verdict.Finding
 	for _, rule := range patternRules {
-		if f, ok := firstPatternFinding(rule, variants, seg.Hidden, loc); ok {
+		if f, ok := firstPatternFinding(rule, variants, seg.Hidden, seg.Feature, loc); ok {
 			findings = append(findings, f)
 		}
 	}
 
 	for _, uf := range scanUnicode(seg.Text) {
-		findings = append(findings, verdict.Finding{
+		f := verdict.Finding{
 			RuleID:   uf.RuleID,
 			Category: verdict.CategoryUnicodeObfuscation,
 			Severity: uf.Severity,
 			Title:    uf.Title,
 			Evidence: uf.Evidence,
 			Location: loc,
-		})
+		}
+		if seg.Hidden && seg.Feature != "" {
+			f.Category = verdict.CategoryHiddenDocument
+			f.Severity = verdict.SeverityHigh
+			f.Title = "Obfuscated text hidden in document " + seg.Feature + ": " + uf.Title
+		}
+		findings = append(findings, f)
 	}
 	return findings
 }
@@ -653,12 +679,15 @@ func dedupe(findings []verdict.Finding) []verdict.Finding {
 		category       verdict.Category
 		part, fileName string
 		line, offset   int
+		sheet          string
+		slide, page    int
+		feature        string
 		evidence       string
 	}
 	seen := make(map[key]bool, len(findings))
 	out := make([]verdict.Finding, 0, len(findings))
 	for _, f := range findings {
-		k := key{f.RuleID, f.Category, f.Location.Part, f.Location.FileName, f.Location.Line, f.Location.Offset, f.Evidence}
+		k := key{f.RuleID, f.Category, f.Location.Part, f.Location.FileName, f.Location.Line, f.Location.Offset, f.Location.Sheet, f.Location.Slide, f.Location.Page, f.Location.Feature, f.Evidence}
 		if seen[k] {
 			continue
 		}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TouchFlows/mimefence/internal/classifier"
+	"github.com/TouchFlows/mimefence/internal/message"
 	"github.com/TouchFlows/mimefence/internal/policy"
 	"github.com/TouchFlows/mimefence/internal/trap"
 )
@@ -22,8 +23,44 @@ import (
 type Config struct {
 	Classifier ClassifierConfig `json:"classifier"`
 	Milter     MilterConfig     `json:"milter"`
+	Document   DocumentConfig   `json:"document"`
 	Trap       TrapConfig       `json:"trap"`
 	Warnings   []string         `json:"-"`
+}
+
+// DocumentConfig holds the per-document scan limits. Defaults match the
+// existing email attachment limits. Zero values use the defaults; negative
+// values are rejected. MaxPdfMinFontSize is fixed at 1.0 pt by design.
+type DocumentConfig struct {
+	MaxFileBytes      int    `json:"max_file_bytes"`
+	MaxDepth          int    `json:"max_depth"`
+	MaxEntries        int    `json:"max_entries"`
+	MaxEntryBytes     int    `json:"max_entry_bytes"`
+	MaxTotalBytes     int    `json:"max_total_bytes"`
+	MaxTextBytes      int    `json:"max_text_bytes"`
+	MaxXMLPartBytes   int    `json:"max_xml_part_bytes"`
+	MaxPDFStreams     int    `json:"max_pdf_streams"`
+	MaxPDFStreamBytes int    `json:"max_pdf_stream_bytes"`
+	MaxPDFTotalBytes  int    `json:"max_pdf_total_bytes"`
+	ScanTimeout       string `json:"scan_timeout"`
+}
+
+// DefaultDocumentConfig returns the document limits. They equal the existing
+// email attachment limits.
+func DefaultDocumentConfig() DocumentConfig {
+	return DocumentConfig{
+		MaxFileBytes:      message.MaxPDFPartBytes,
+		MaxDepth:          message.MaxArchiveDepth,
+		MaxEntries:        message.MaxArchiveEntries,
+		MaxEntryBytes:     message.MaxArchiveEntryBytes,
+		MaxTotalBytes:     message.MaxArchiveTotalBytes,
+		MaxTextBytes:      message.MaxArchiveTotalBytes,
+		MaxXMLPartBytes:   message.MaxArchiveEntryBytes,
+		MaxPDFStreams:     message.MaxPDFStreams,
+		MaxPDFStreamBytes: message.MaxPDFStreamBytes,
+		MaxPDFTotalBytes:  message.MaxPDFTotalBytes,
+		ScanTimeout:       "30s",
+	}
 }
 
 // TrapConfig configures the shadow-only sealed-context probe. Mode is off or
@@ -56,6 +93,7 @@ type RecipientPolicy struct {
 type MilterConfig struct {
 	Socket                string            `json:"socket"`
 	Mode                  string            `json:"mode"`
+	DeepDocuments         bool              `json:"deep_documents"`
 	RecipientPolicies     []RecipientPolicy `json:"recipient_policies"`
 	ScanTimeout           string            `json:"scan_timeout"`
 	ReadTimeout           string            `json:"read_timeout"`
@@ -95,6 +133,7 @@ func Default() Config {
 			TotalTimeout: "30s",
 			Thresholds:   classifier.DefaultThresholds(),
 		},
+		Document: DefaultDocumentConfig(),
 		Milter: MilterConfig{
 			Socket:            "/var/spool/postfix/mimefence/mimefence.sock",
 			Mode:              policy.ModeShadow,
@@ -107,6 +146,7 @@ func Default() Config {
 			ConnectionTimeout: "2m",
 			UnavailableAction: "continue",
 			BlockMinSeverity:  "medium",
+			DeepDocuments:     false,
 		},
 		Trap: TrapConfig{
 			Mode:          trap.ModeOff,
@@ -179,6 +219,37 @@ func Parse(data []byte) (Config, error) {
 		if d <= 0 {
 			return Config{}, fmt.Errorf("classifier %s must be > 0, got %s", field.name, field.value)
 		}
+	}
+	docDef := DefaultDocumentConfig()
+	for _, field := range []struct {
+		name  string
+		value *int
+		def   int
+	}{
+		{"max_file_bytes", &cfg.Document.MaxFileBytes, docDef.MaxFileBytes},
+		{"max_depth", &cfg.Document.MaxDepth, docDef.MaxDepth},
+		{"max_entries", &cfg.Document.MaxEntries, docDef.MaxEntries},
+		{"max_entry_bytes", &cfg.Document.MaxEntryBytes, docDef.MaxEntryBytes},
+		{"max_total_bytes", &cfg.Document.MaxTotalBytes, docDef.MaxTotalBytes},
+		{"max_text_bytes", &cfg.Document.MaxTextBytes, docDef.MaxTextBytes},
+		{"max_xml_part_bytes", &cfg.Document.MaxXMLPartBytes, docDef.MaxXMLPartBytes},
+		{"max_pdf_streams", &cfg.Document.MaxPDFStreams, docDef.MaxPDFStreams},
+		{"max_pdf_stream_bytes", &cfg.Document.MaxPDFStreamBytes, docDef.MaxPDFStreamBytes},
+		{"max_pdf_total_bytes", &cfg.Document.MaxPDFTotalBytes, docDef.MaxPDFTotalBytes},
+	} {
+		if *field.value < 0 {
+			return Config{}, fmt.Errorf("document %s must be >= 0, got %d", field.name, *field.value)
+		}
+		if *field.value == 0 {
+			*field.value = field.def
+		}
+	}
+	docTimeout, err := time.ParseDuration(cfg.Document.ScanTimeout)
+	if err != nil {
+		return Config{}, fmt.Errorf("document scan_timeout: %w", err)
+	}
+	if docTimeout <= 0 {
+		return Config{}, fmt.Errorf("document scan_timeout must be > 0, got %s", cfg.Document.ScanTimeout)
 	}
 	if cfg.Milter.Mode == "" {
 		cfg.Milter.Mode = policy.ModeShadow

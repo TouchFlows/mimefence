@@ -1,0 +1,4 @@
+Invoice 2026-01
+Customer: Example Ltd
+Amount: 1200 EUR
+Please pay within 30 days.

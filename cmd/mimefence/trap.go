@@ -15,6 +15,28 @@ import (
 // newTrapShadow builds the configured shadow worker. A nil worker means the
 // trap is off. The worker reuses the same Fortress-XS classifier as the normal
 // scan and has no other provider, endpoint or model.
+func trapOptionsFromConfig(cfg config.Config, thresholds map[string]float64) trap.Options {
+	return trap.Options{
+		Band:          cfg.Trap.Band,
+		Weights:       cfg.Trap.Weights,
+		FlagAt:        cfg.Trap.FlagAt,
+		HighAt:        cfg.Trap.HighAt,
+		MaxInputRunes: cfg.Trap.MaxInputChars,
+		Thresholds:    thresholds,
+	}
+}
+
+func trapTimeoutFromConfig(cfg config.Config) (time.Duration, error) {
+	timeout, err := time.ParseDuration(cfg.Trap.Timeout)
+	if err != nil {
+		return 0, err
+	}
+	if timeout <= 0 {
+		return 0, errors.New("trap timeout must be > 0")
+	}
+	return timeout, nil
+}
+
 func newTrapShadow(cfg config.Config, cl classifier.Classifier, thresholds map[string]float64, metrics *trap.Metrics, auditLog func(telemetry.AuditEvent)) (*trap.Shadow, error) {
 	if cfg.Trap.Mode == "" || cfg.Trap.Mode == trap.ModeOff {
 		return nil, nil
@@ -25,18 +47,11 @@ func newTrapShadow(cfg config.Config, cl classifier.Classifier, thresholds map[s
 	if cl == nil {
 		return nil, errors.New("trap shadow requires the Fortress-XS classifier (classifier backend onnx)")
 	}
-	timeout, err := time.ParseDuration(cfg.Trap.Timeout)
+	timeout, err := trapTimeoutFromConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	opts := trap.Options{
-		Band:          cfg.Trap.Band,
-		Weights:       cfg.Trap.Weights,
-		FlagAt:        cfg.Trap.FlagAt,
-		HighAt:        cfg.Trap.HighAt,
-		MaxInputRunes: cfg.Trap.MaxInputChars,
-		Thresholds:    thresholds,
-	}
+	opts := trapOptionsFromConfig(cfg, thresholds)
 	return trap.NewShadow(trap.ShadowConfig{
 		Options:   opts,
 		Timeout:   timeout,
