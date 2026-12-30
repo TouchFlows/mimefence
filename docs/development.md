@@ -40,6 +40,7 @@ mimefence version --json
 ```
 
 Build metadata can be set with `-ldflags "-X main.buildVersion=... -X main.buildCommit=... -X main.buildDate=..."`.
+Without those flags, the command uses the commit from the release `.deploy-version.json` when the deploy tool provides it, then the Go VCS revision from a git checkout.
 
 ## Releasing
 
