@@ -20,6 +20,9 @@ mimefence report --audit-log /var/log/mimefence/audit.jsonl \
   --block-min-severity high --block-rules PI-001 \
   --candidate-block-rules PI-001,CLF-001 \
   --candidate-block-rules PI-002
+# Include near-miss band volume and recent suspicious events:
+mimefence report --audit-log /var/log/mimefence/audit.jsonl \
+  --config /etc/mimefence/mimefence.json --near-miss --recent-suspicious
 ```
 
 It reads the given audit log and its rotated siblings in the same directory
@@ -35,8 +38,9 @@ day and `--compare-since` must not be after `--compare-until`. Events with a mis
 invalid `time` are left out when either flag is set. It prints JSON with
 events, scanned, clean, suspicious, unavailable, malformed line count, the
 number of scanned findings with an empty rule ID (`empty_rule_id_findings`), the
-top rules and recipients behind suspicious mail, full rule counts over scanned
-mail, and the count, min and max of each recorded raw classifier score (for
+top rules and recipients behind suspicious mail, full rule counts and script
+counts over scanned mail, and the count, min and max of each recorded raw
+classifier score (for
 example `attack` and `harmful`), both overall and split by scan status
 (`clean`, `suspicious`) in `score_ranges_by_status`. With
 `--block-min-severity`, `--block-rules` or `--candidate-block-rules`, it adds
@@ -67,6 +71,13 @@ oldest first. Each entry has `date`, `suspicious`, `would_block` and
 filter. `rejected` counts events whose audit `decision` is `reject`, so
 enforce-mode blocks show next to simulated blocks. Events without a valid
 `time` are left out of the daily trend.
+
+`--config` loads classifier thresholds and trap margins for the optional
+`--near-miss` and `--recent-suspicious` sections. `--near-miss` adds a
+`near_miss` object with the band margins, thresholds, per-output band shares
+and the messages whose attack score is in the band. `--recent-suspicious` adds
+`recent_suspicious`, the newest suspicious events with redacted evidence for
+false-positive review.
 
 The simulation applies the block threshold and block rule list to each
 recorded finding, the same way the Milter does. A finding with an empty rule ID

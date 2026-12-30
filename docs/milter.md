@@ -57,8 +57,9 @@ content. An empty value disables it.
   `continue` when suspicious mail is below the threshold, `reject` when it
   blocks, `quarantine` for suspicious mail in quarantine mode, and `tempfail`
   when an unavailable scan is deferred by `unavailable_action=tempfail`. Known
-  rule IDs are `PI-001` to `PI-009`, `UNI-BIDI`, `UNI-TAG`, `UNI-ZW`, `CLF-001`
-  and `CLF-002`. Unknown or duplicate IDs in `milter.block_rules` log a warning
+  rule IDs are `PI-001` to `PI-009`, `UNI-BIDI`, `UNI-TAG`, `UNI-ZW`, `CLF-001`,
+  `CLF-002` and `TRP-001`. Unknown or duplicate IDs in `milter.block_rules` log a
+  warning
   at startup and on reload, and do not stop the Milter. `--block-rules` warns
   the same way.
 - Audit log privacy and rotation: `milter.audit_redact_recipients` hides local
