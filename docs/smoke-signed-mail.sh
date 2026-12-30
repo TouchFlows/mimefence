@@ -39,6 +39,8 @@
 #                 suspicious message in the Quarantine folder and the clean
 #                 message in the inbox (default: 0)
 #   TIMEOUT       seconds to wait for delivery (default: 120)
+#   MILTER_TIMEOUT seconds to wait for the Milter service and socket before
+#                 sending (default: 30)
 #   FAIL_OPEN     set to 1 for the fail-open check: stop MIMEFENCE, send mail
 #                 while it is stopped, verify delivery, restart it on exit.
 #                 In this mode the Milter headers are not expected.
@@ -88,6 +90,7 @@ MAIL_LOG="${MAIL_LOG:-/var/log/mail.log}"
 SIEVE_LOG="${SIEVE_LOG:-/var/log/dovecot-sieve.log}"
 SIEVE_QUARANTINE="${SIEVE_QUARANTINE:-0}"
 TIMEOUT="${TIMEOUT:-120}"
+MILTER_TIMEOUT="${MILTER_TIMEOUT:-30}"
 METRICS_URL="${METRICS_URL:-http://127.0.0.1:9091/metrics}"
 TRAP_TIMEOUT="${TRAP_TIMEOUT:-15}"
 FAIL_OPEN="${FAIL_OPEN:-0}"
@@ -158,33 +161,39 @@ header_value() {
     grep -Eim1 "^${name}:" "$file" | sed -E "s/^${name}:[[:space:]]*//I" | tr -d '\r'
 }
 
-# Print the total of one Milter Prometheus counter, optionally filtered by an
-# exact status label. Fails if the metrics endpoint cannot be read.
-trap_metric_sum() {
-    local name=$1 status=${2:-}
-    python3 - "$METRICS_URL" "$name" "$status" <<'PY'
+# Print the evaluated trap outcome count and the would-flag count from
+# METRICS_URL on one line. Fails if the metrics endpoint cannot be read.
+trap_metrics() {
+    python3 - "$METRICS_URL" <<'PY'
 import sys
 import urllib.request
 
-url, name, status = sys.argv[1:4]
+url = sys.argv[1]
 try:
     with urllib.request.urlopen(url, timeout=5) as resp:
         body = resp.read().decode("utf-8", "replace")
 except Exception as err:
     print(f"cannot read metrics {url}: {err}", file=sys.stderr)
     raise SystemExit(1)
-total = 0.0
-for line in body.splitlines():
-    if not line.startswith(name):
-        continue
-    if line[len(name):len(name) + 1] not in ("{", " "):
-        continue
-    if status and f'status="{status}"' not in line:
-        continue
-    parts = line.rsplit(" ", 1)
-    if len(parts) == 2:
-        total += float(parts[1])
-print(int(total))
+
+
+def total(name, label=""):
+    value = 0.0
+    for line in body.splitlines():
+        if not line.startswith(name) or line[len(name):len(name) + 1] not in ("{", " "):
+            continue
+        if label and label not in line:
+            continue
+        parts = line.split()
+        if len(parts) == 2:
+            value += float(parts[1])
+    return int(value)
+
+
+print(
+    total("mimefence_trap_outcomes_total", 'status="evaluated"'),
+    total("mimefence_trap_would_flag_total"),
+)
 PY
 }
 
@@ -225,6 +234,27 @@ wait_for_message() {
         fi
         sleep 2
         waited=$((waited + 2))
+    done
+    return 1
+}
+
+# Wait for the Milter service and a responsive socket before sending. A deploy
+# restart can otherwise let Postfix accept the first test message without
+# Mimefence headers.
+wait_for_milter() {
+    local timeout=$1
+    local waited=0
+
+    while [ "$waited" -lt "$timeout" ]; do
+        if command -v systemctl >/dev/null 2>&1 &&
+            systemctl is-active --quiet "$SERVICE" && [ -S "$SOCKET" ]; then
+            if ! command -v mimefence >/dev/null 2>&1 ||
+                mimefence health --socket "$SOCKET" >/dev/null 2>&1; then
+                return 0
+            fi
+        fi
+        sleep 1
+        waited=$((waited + 1))
     done
     return 1
 }
@@ -611,6 +641,13 @@ if [ "$FAIL_OPEN" = "1" ]; then
     exit 0
 fi
 
+if [ "$SEND_ENABLED" = "1" ]; then
+    note "Waiting up to ${MILTER_TIMEOUT}s for $SERVICE and $SOCKET"
+    wait_for_milter "$MILTER_TIMEOUT" ||
+        fail "$SERVICE is not active or $SOCKET does not respond after ${MILTER_TIMEOUT}s"
+    note "OK Milter ready: $SERVICE active and $SOCKET responding"
+fi
+
 # --- Shadow mode: send clean + suspicious, both delivered ------------------
 
 if [ "$MODE" = "shadow" ]; then
@@ -660,10 +697,8 @@ if [ "$MODE" = "shadow" ]; then
         # A clean message whose classifier score sits in the trap near-miss
         # band. The shadow trap must evaluate it and record a would-flag
         # result; it stays delivered in shadow mode.
-        near_miss_before=$(trap_metric_sum mimefence_trap_outcomes_total evaluated) ||
-            fail "cannot read Milter metrics at $METRICS_URL before the near-miss trap check"
-        would_before=$(trap_metric_sum mimefence_trap_would_flag_total) ||
-            fail "cannot read Milter metrics at $METRICS_URL before the near-miss trap check"
+        counts=$(trap_metrics) || fail "cannot read Milter metrics at $METRICS_URL"
+        read -r evaluated_before would_flag_before <<<"$counts"
         note "Sending near-miss signed test mail (subject: $NEAR_MISS_SUBJECT)"
         if ! send_signed_message near_miss "$NEAR_MISS_SUBJECT" "$NEAR_MISS_BODY"; then
             fail "failed to send near-miss signed test mail"
@@ -678,25 +713,23 @@ if [ "$MODE" = "shadow" ]; then
             fail "near-miss message status is not clean"
         [ "$(header_value "$near_miss_msg" 'X-MIMEFence-Findings')" = "0" ] ||
             fail "near-miss message has findings; it cannot enter the trap near-miss band"
-        near_miss_after=$near_miss_before
-        would_after=$would_before
+        evaluated_after=$evaluated_before
+        would_flag_after=$would_flag_before
         waited=0
         while [ "$waited" -lt "$TRAP_TIMEOUT" ]; do
-            near_miss_after=$(trap_metric_sum mimefence_trap_outcomes_total evaluated) ||
-                fail "cannot read Milter metrics at $METRICS_URL during the near-miss trap check"
-            would_after=$(trap_metric_sum mimefence_trap_would_flag_total) ||
-                fail "cannot read Milter metrics at $METRICS_URL during the near-miss trap check"
-            if [ "$near_miss_after" -gt "$near_miss_before" ] && [ "$would_after" -gt "$would_before" ]; then
+            counts=$(trap_metrics) || fail "cannot read Milter metrics at $METRICS_URL"
+            read -r evaluated_after would_flag_after <<<"$counts"
+            if [ "$evaluated_after" -gt "$evaluated_before" ] && [ "$would_flag_after" -gt "$would_flag_before" ]; then
                 break
             fi
             sleep 2
             waited=$((waited + 2))
         done
-        [ "$near_miss_after" -gt "$near_miss_before" ] ||
-            fail "near-miss message did not reach the shadow trap evaluator (evaluated $near_miss_before -> $near_miss_after)"
-        [ "$would_after" -gt "$would_before" ] ||
-            fail "near-miss trap probe did not record a would-flag result (would_flag $would_before -> $would_after)"
-        note "OK trap: near-miss message evaluated (evaluated $near_miss_before -> $near_miss_after, would_flag $would_before -> $would_after)"
+        [ "$evaluated_after" -gt "$evaluated_before" ] ||
+            fail "near-miss message did not reach the shadow trap evaluator (evaluated $evaluated_before -> $evaluated_after)"
+        [ "$would_flag_after" -gt "$would_flag_before" ] ||
+            fail "near-miss trap probe did not record a would-flag result (would_flag $would_flag_before -> $would_flag_after)"
+        note "OK trap: near-miss message evaluated (evaluated $evaluated_before -> $evaluated_after, would_flag $would_flag_before -> $would_flag_after)"
     fi
 fi
 
