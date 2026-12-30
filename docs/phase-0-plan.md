@@ -91,9 +91,11 @@ forged `X-MIMEFence-Status`) sent through port 25 from 127.0.0.1.
   added its headers, is `pass`.
 - Dovecot: all three stored in INBOX with one set of `X-MIMEFence-*` headers.
   The forged header was replaced by the real result.
-- Not shown: OpenDKIM logged no result for these three messages (cause not
-  established; it does log real inbound mail). It runs before MIMEFence, so
-  MIMEFence cannot affect it. Not tested live: mail from an outside server,
+- OpenDKIM logged no result for these three messages because localhost is in
+  its internal-host list (`InternalHosts`). OpenDKIM skips internal hosts
+  such as localhost: it signs their mail rather than verifying it. It does
+  log real inbound mail. It runs before MIMEFence, so MIMEFence cannot affect
+  it. The smoke script now reports this case as skipped, not as a warning. Not tested live: mail from an outside server,
   mail that already carries `ARC-*` headers, and delivery with the Milter
   stopped (`FAIL_OPEN=1`).
 
