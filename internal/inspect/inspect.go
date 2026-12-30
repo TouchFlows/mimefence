@@ -95,9 +95,11 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 // redacted evidence string stays short enough for an audit finding.
 const classifierSnippetRunes = 32
 
-// classifierChunkSnippet returns a short redacted excerpt of the classifier
-// chunk. It uses the chunk text when present and falls back to the classifier
-// input rune offsets. Invalid offsets return no snippet.
+// classifierChunkSnippet returns a short redacted excerpt of readable text
+// from the classifier chunk. It skips tokens that look encoded or binary so
+// the snippet shows words an operator can review. It uses the chunk text when
+// present and falls back to the classifier input rune offsets. Invalid
+// offsets or chunks without readable text return no snippet.
 func classifierChunkSnippet(input string, chunk classifier.Chunk) string {
 	text := chunk.Text
 	if text == "" {
@@ -107,7 +109,88 @@ func classifierChunkSnippet(input string, chunk classifier.Chunk) string {
 		}
 		text = string(runes[chunk.Start:chunk.End])
 	}
-	return telemetry.RedactEvidence(safeExcerpt(text, classifierSnippetRunes))
+	readable := readableChunkText(text)
+	if readable == "" {
+		return ""
+	}
+	return telemetry.RedactEvidence(safeExcerpt(readable, classifierSnippetRunes))
+}
+
+// readableChunkText joins the readable tokens of text with single spaces and
+// drops tokens that look like encoded data or binary bytes.
+func readableChunkText(text string) string {
+	var words []string
+	for _, field := range strings.Fields(text) {
+		if !looksEncodedOrBinary(field) {
+			words = append(words, field)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// looksEncodedOrBinary reports whether a whitespace-delimited token looks like
+// base64, hex, percent-encoded data or binary bytes instead of readable text.
+func looksEncodedOrBinary(token string) bool {
+	for _, r := range token {
+		if r == utf8.RuneError || !unicode.IsPrint(r) || isHiddenFormat(r) {
+			return true
+		}
+	}
+	token = strings.Trim(token, "\"'()[]{}<>,.;:")
+	n := utf8.RuneCountInString(token)
+	if n < 8 || strings.ContainsRune(token, '@') {
+		return false
+	}
+	var letters, digits, base64Chars, hexChars, percents int
+	var digitToLetter, letterToDigit bool
+	seen := make(map[rune]struct{})
+	var prevDigit, prevLetter bool
+	for _, r := range token {
+		seen[r] = struct{}{}
+		isLetter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		isDigit := r >= '0' && r <= '9'
+		if isLetter {
+			letters++
+			if prevDigit {
+				digitToLetter = true
+			}
+		}
+		if isDigit {
+			digits++
+			if prevLetter {
+				letterToDigit = true
+			}
+		}
+		prevDigit, prevLetter = isDigit, isLetter
+		if isBase64Char(r) {
+			base64Chars++
+		}
+		if isHexDigit(r) {
+			hexChars++
+		}
+		if r == '%' {
+			percents++
+		}
+	}
+	// A trailing identifier like Order12345678 has only a letter-to-digit
+	// change. Encoded blobs also mix digits back into letters or use padding.
+	if letters > 0 && digits > 0 && base64Chars*10 >= n*9 &&
+		(digitToLetter && letterToDigit || strings.HasSuffix(token, "=")) {
+		return true
+	}
+	if hexChars == n && len(seen) >= 3 {
+		return true
+	}
+	return percents >= 2 && percents*10 >= n
+}
+
+func isBase64Char(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+		r == '+' || r == '/' || r == '=' || r == '-' || r == '_'
+}
+
+func isHexDigit(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F'
 }
 
 func classifierFinding(name string) (ruleID, title string, ok bool) {
