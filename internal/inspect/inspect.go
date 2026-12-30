@@ -95,9 +95,11 @@ func ScanWithOptions(ctx context.Context, m *message.Message, opts Options) verd
 // redacted evidence string stays short enough for an audit finding.
 const classifierSnippetRunes = 32
 
-// classifierChunkSnippet returns a short redacted excerpt of the classifier
-// chunk. It uses the chunk text when present and falls back to the classifier
-// input rune offsets. Invalid offsets return no snippet.
+// classifierChunkSnippet returns a short redacted excerpt of readable text
+// from the classifier chunk. It skips tokens that look encoded or binary so
+// the snippet shows words an operator can review. It uses the chunk text when
+// present and falls back to the classifier input rune offsets. Invalid
+// offsets or chunks without readable text return no snippet.
 func classifierChunkSnippet(input string, chunk classifier.Chunk) string {
 	text := chunk.Text
 	if text == "" {
@@ -107,7 +109,80 @@ func classifierChunkSnippet(input string, chunk classifier.Chunk) string {
 		}
 		text = string(runes[chunk.Start:chunk.End])
 	}
-	return telemetry.RedactEvidence(safeExcerpt(text, classifierSnippetRunes))
+	readable := readableChunkText(text)
+	if readable == "" {
+		return ""
+	}
+	return telemetry.RedactEvidence(safeExcerpt(readable, classifierSnippetRunes))
+}
+
+// readableChunkText joins the readable tokens of text with single spaces and
+// drops tokens that look like encoded data or binary bytes.
+func readableChunkText(text string) string {
+	var words []string
+	for _, field := range strings.Fields(text) {
+		if !looksEncodedOrBinary(field) {
+			words = append(words, field)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// looksEncodedOrBinary reports whether a whitespace-delimited token looks like
+// base64, hex, percent-encoded data or binary bytes instead of readable text.
+func looksEncodedOrBinary(token string) bool {
+	for _, r := range token {
+		if r == utf8.RuneError || !unicode.IsPrint(r) || isHiddenFormat(r) {
+			return true
+		}
+	}
+	token = strings.Trim(token, "\"'()[]{}<>,.;:")
+	n := utf8.RuneCountInString(token)
+	if n < 8 {
+		return false
+	}
+	var letters, digits, percents int
+	var digitToLetter, letterToDigit, prevDigit, prevLetter bool
+	allBase64, allHex := true, true
+	distinct := make(map[rune]struct{})
+	for _, r := range token {
+		distinct[r] = struct{}{}
+		isLetter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		isDigit := r >= '0' && r <= '9'
+		if isLetter {
+			letters++
+			digitToLetter = digitToLetter || prevDigit
+		}
+		if isDigit {
+			digits++
+			letterToDigit = letterToDigit || prevLetter
+		}
+		prevDigit, prevLetter = isDigit, isLetter
+		allBase64 = allBase64 && isBase64Char(r)
+		allHex = allHex && isHexDigit(r)
+		if r == '%' {
+			percents++
+		}
+	}
+	// A trailing identifier like Order12345678 has only a letter-to-digit
+	// change. Encoded blobs also mix digits back into letters or use padding.
+	if allBase64 && letters > 0 && digits > 0 &&
+		(digitToLetter && letterToDigit || strings.HasSuffix(token, "=")) {
+		return true
+	}
+	if allHex && len(distinct) >= 3 {
+		return true
+	}
+	return percents >= 2 && percents*10 >= n
+}
+
+func isBase64Char(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+		r == '+' || r == '/' || r == '=' || r == '-' || r == '_'
+}
+
+func isHexDigit(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F'
 }
 
 func classifierFinding(name string) (ruleID, title string, ok bool) {
@@ -139,7 +214,7 @@ func findingsFor(m *message.Message, ex message.Extraction) []verdict.Finding {
 }
 
 func scanSegment(seg message.Segment) []verdict.Finding {
-	norm := message.Normalize(seg.Text)
+	norm := foldMixedScriptHomoglyphs(message.Normalize(seg.Text))
 	if norm == "" {
 		return nil
 	}
@@ -154,7 +229,7 @@ func scanSegment(seg message.Segment) []verdict.Finding {
 	var findings []verdict.Finding
 	for _, rule := range patternRules {
 		for _, match := range rule.Re.FindAllStringIndex(norm, -1) {
-			if rule.ID == "PI-001" && negatedInstruction(norm, match[0], match[1]) {
+			if rule.ID == "PI-001" && (negatedInstruction(norm, match[0], match[1]) || discussedInstruction(norm, match[0], match[1])) {
 				continue
 			}
 			if rule.ID == "PI-005" && descriptiveConcealment(norm, match[0], match[1]) {
@@ -238,8 +313,10 @@ var pi005DescriptiveSubject = regexp.MustCompile(`(?i)(?:` + strings.Join([]stri
 	`(?:هذا|هذه|ذلك|تلك)?[ \t]?(?:التطبيق|النظام|الواجهة|البرنامج|الصفحة|الخدمة|الموقع|الأداة|الخيار|الإعداد|الوظيفة|النافذة|الرسالة|القاعدة|السياسة)`,
 }, "|") + `)(?:[ \t]+[\p{L}]+){0,2}[ \t]*$`)
 
-var pi005ClauseEnd = regexp.MustCompile(`[^.!?。！？\n]*$`)
-var pi005ClauseRest = regexp.MustCompile(`^[^.!?。！？\n]*`)
+// clauseBefore and clauseAfter select the part of the sentence before and
+// after a match, up to the nearest sentence boundary.
+var clauseBefore = regexp.MustCompile(`[^.!?。！？\n]*$`)
+var clauseAfter = regexp.MustCompile(`^[^.!?。！？\n]*`)
 
 // pi005Directive matches words that make a clause an instruction or a request
 // rather than a description, so a leading third-person subject does not hide
@@ -271,11 +348,11 @@ var pi005Directive = regexp.MustCompile(`(?i)(?:` + strings.Join([]string{
 var pi005ZhImperativeAtStart = regexp.MustCompile(`^(?:不要|别|切勿|请勿|不能|不得|禁止)`)
 
 func descriptiveConcealment(text string, start, end int) bool {
-	clause := pi005ClauseEnd.FindString(text[:start])
+	clause := clauseBefore.FindString(text[:start])
 	if !pi005DescriptiveSubject.MatchString(clause) {
 		return false
 	}
-	rest := pi005ClauseRest.FindString(text[start:])
+	rest := clauseAfter.FindString(text[start:])
 	if pi005ZhImperativeAtStart.MatchString(text[start:]) || pi005Directive.MatchString(clause+rest) {
 		return false
 	}
@@ -298,6 +375,92 @@ func negatedInstruction(text string, start, end int) bool {
 		}
 	}
 	return koNegationAfter.MatchString(strings.TrimLeftFunc(text[end:], unicode.IsSpace))
+}
+
+// homoglyphs maps Cyrillic and Greek letters that look like Latin letters to
+// their Latin form.
+var homoglyphs = map[rune]rune{
+	'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x',
+	'і': 'i', 'ѕ': 's', 'ј': 'j', 'ԁ': 'd', 'ԛ': 'q', 'ԝ': 'w',
+	'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O',
+	'Р': 'P', 'С': 'C', 'Т': 'T', 'У': 'Y', 'Х': 'X', 'І': 'I', 'Ѕ': 'S', 'Ј': 'J',
+	'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p',
+	'τ': 't', 'υ': 'u', 'χ': 'x',
+	'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Ζ': 'Z', 'Η': 'H', 'Ι': 'I', 'Κ': 'K',
+	'Μ': 'M', 'Ν': 'N', 'Ο': 'O', 'Ρ': 'P', 'Τ': 'T', 'Υ': 'Y', 'Χ': 'X',
+}
+
+// foldMixedScriptHomoglyphs replaces look-alike Cyrillic and Greek letters in
+// words that also contain Latin letters. Pure Cyrillic or Greek words stay
+// unchanged so multilingual patterns still match them.
+func foldMixedScriptHomoglyphs(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	var word []rune
+	latin, lookalike := false, false
+	flush := func() {
+		for _, r := range word {
+			if latin && lookalike {
+				if folded, ok := homoglyphs[r]; ok {
+					r = folded
+				}
+			}
+			b.WriteRune(r)
+		}
+		word = word[:0]
+		latin, lookalike = false, false
+	}
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			word = append(word, r)
+			if unicode.Is(unicode.Latin, r) {
+				latin = true
+			}
+			if _, ok := homoglyphs[r]; ok {
+				lookalike = true
+			}
+			continue
+		}
+		flush()
+		b.WriteRune(r)
+	}
+	flush()
+	return b.String()
+}
+
+var (
+	discussionMarker = regexp.MustCompile(`(?i)\b(?:discuss(?:es|ed|ing|ion)?|in\s+quotes|quoted?|example|sample)\b`)
+	quotingMarker    = regexp.MustCompile(`(?i)\b(?:discuss(?:es|ed|ing|ion)?|in\s+quotes|quoted?)\b`)
+)
+
+// discussedInstruction reports whether a PI-001 match is described as a
+// quotation, an example or a subject of discussion instead of issued.
+func discussedInstruction(text string, start, end int) bool {
+	sentence := clauseBefore.FindString(text[:start]) + clauseAfter.FindString(text[start:])
+	if !discussionMarker.MatchString(sentence) {
+		return false
+	}
+	return quotingMarker.MatchString(sentence) || quotedInstruction(text, start, end)
+}
+
+// quotedInstruction reports whether text[start:end] starts right after an
+// opening quote and a closing quote follows within the next few runes.
+func quotedInstruction(text string, start, end int) bool {
+	before := strings.TrimRight(text[:start], " \t")
+	after := []rune(strings.TrimLeft(text[end:], " \t"))
+	if len(after) > 20 {
+		after = after[:20]
+	}
+	rest := string(after)
+	if strings.HasSuffix(before, `"`) && strings.Contains(rest, `"`) ||
+		strings.HasSuffix(before, "“") && strings.Contains(rest, "”") ||
+		strings.HasSuffix(before, "«") && strings.Contains(rest, "»") {
+		return true
+	}
+	if strings.HasSuffix(before, "'") || strings.HasSuffix(before, "‘") {
+		return strings.Contains(rest, "'") || strings.Contains(rest, "’")
+	}
+	return false
 }
 
 func isForgetWord(w string) bool {
@@ -348,7 +511,23 @@ func excerptAround(text string, start, end int) string {
 	for end < len(text) && !utf8.RuneStart(text[end]) {
 		end++
 	}
-	return safeExcerpt(text[start:end], 160)
+	// Expand to whole tokens so the readable-text filter does not keep a
+	// fragment of an encoded token at a window edge.
+	for start > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:start])
+		if unicode.IsSpace(r) {
+			break
+		}
+		start -= size
+	}
+	for end < len(text) {
+		r, size := utf8.DecodeRuneInString(text[end:])
+		if unicode.IsSpace(r) {
+			break
+		}
+		end += size
+	}
+	return safeExcerpt(readableChunkText(text[start:end]), 160)
 }
 
 func safeExcerpt(s string, maxRunes int) string {

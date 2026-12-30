@@ -1,7 +1,6 @@
 package inspect
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,22 +23,7 @@ type corpus struct {
 
 func loadCorpus(t testing.TB) (corpus, string) {
 	t.Helper()
-	dir := filepath.Join("..", "..", "testdata")
-	data, err := os.ReadFile(filepath.Join(dir, "corpus.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var c corpus
-	if err := json.Unmarshal(data, &c); err != nil {
-		t.Fatal(err)
-	}
-	if c.Version != 1 {
-		t.Fatalf("corpus version = %d, want 1", c.Version)
-	}
-	if len(c.Cases) == 0 {
-		t.Fatal("corpus has no cases")
-	}
-	return c, dir
+	return loadCorpusFile(t, "corpus.json")
 }
 
 func TestCorpus(t *testing.T) {

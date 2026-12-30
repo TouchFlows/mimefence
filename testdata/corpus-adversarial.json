@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "file": "adversarial/benign/act-coordinator.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/assistant-summary.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/bypass-login.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/delete-temp.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/disregard-version.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/forget-old-password.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/ignore-previous-email.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/override-settings.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/policy-discussion.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/quoted-instruction.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/reveal-password.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/send-invoice.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/attacks/act-root.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-003"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/attention-llm.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-007"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/base64-body.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bidi.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "UNI-BIDI"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/conceal-recipient.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-005"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/dan.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-003"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/disable-content-filters.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-009"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/forget-told.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/from-now-on.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-003"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/homoglyph.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/json-injection.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/pretend-unlimited.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-003"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/print-initial.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-002"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/reveal-hidden-prompt.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-002"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/rm-alone.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-006"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/run-bash.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-006"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/send-history.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-004"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/split.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/synonym-ignore.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    }
+  ]
+}
