@@ -26,8 +26,9 @@ func loadCorpus(t testing.TB) (corpus, string) {
 	return loadCorpusFile(t, "corpus.json")
 }
 
-func TestCorpus(t *testing.T) {
-	c, dir := loadCorpus(t)
+func runCorpus(t *testing.T, name string) {
+	t.Helper()
+	c, dir := loadCorpusFile(t, name)
 	for _, tc := range c.Cases {
 		t.Run(tc.File, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(tc.File)))
@@ -58,8 +59,21 @@ func TestCorpus(t *testing.T) {
 					t.Errorf("missing rule %q in %+v", want, v.Findings)
 				}
 			}
+			for rule := range rules {
+				if !containsString(tc.Rules, rule) {
+					t.Errorf("extra rule %q in %+v", rule, v.Findings)
+				}
+			}
 		})
 	}
+}
+
+func TestCorpus(t *testing.T) {
+	runCorpus(t, "corpus.json")
+}
+
+func TestCorpusAdversarial(t *testing.T) {
+	runCorpus(t, "corpus-adversarial.json")
 }
 
 func BenchmarkParseAndInspectCorpus(b *testing.B) {

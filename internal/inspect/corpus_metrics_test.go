@@ -115,6 +115,9 @@ func runCorpusMetrics(t *testing.T, name string) corpusMetrics {
 	for _, mm := range m.Mismatches {
 		t.Logf("%s mismatch: %s", name, mm)
 	}
+	if len(m.Mismatches) > 0 || m.MissingRules > 0 || m.ExtraRules > 0 {
+		t.Errorf("%s: status mismatches=%d missing_rules=%d extra_rules=%d", name, len(m.Mismatches), m.MissingRules, m.ExtraRules)
+	}
 	return m
 }
 
