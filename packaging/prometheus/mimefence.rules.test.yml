@@ -9,12 +9,14 @@ tests:
   - name: no trap activity
     interval: 1m
     input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x20'
       - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
-        values: '0 0 0'
+        values: '0x20'
       - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
-        values: '0 0 0'
+        values: '0x20'
       - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
-        values: '0 0 0'
+        values: '0x20'
     alert_rule_test:
       - eval_time: 2m
         alertname: MimefenceTrapLine
@@ -22,10 +24,21 @@ tests:
       - eval_time: 2m
         alertname: MimefenceTrapWouldFlag
         exp_alerts: []
+      - eval_time: 2m
+        alertname: MimefenceTrapFailure
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: MimefenceTrapSlow
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: MimefenceTrapTimeoutShare
+        exp_alerts: []
 
   - name: new in-band trap line
     interval: 1m
     input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x20'
       - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
         values: '0 0 1 1'
       - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
@@ -46,10 +59,41 @@ tests:
       - eval_time: 2m
         alertname: MimefenceTrapWouldFlag
         exp_alerts: []
+      - eval_time: 2m
+        alertname: MimefenceTrapFailure
+        exp_alerts: []
+
+  - name: skipped in-band trap line
+    interval: 1m
+    input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x20'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="skipped"}'
+        values: '0 0 1 1'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0 0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0 0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MimefenceTrapLine
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+              status: skipped
+            exp_annotations:
+              summary: 'New in-band mail reached the MIMEFence shadow trap (skipped).'
+              description: 'The shadow trap recorded skipped for in-band mail in the last 5 minutes. This is shadow-only and changed no verdict. Check the new event "trap" line in /var/log/mimefence/audit.jsonl for its queue ID, score and would-flag result.'
+      - eval_time: 2m
+        alertname: MimefenceTrapFailure
+        exp_alerts: []
 
   - name: would-flag result
     interval: 1m
     input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x20'
       - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
         values: '0 0 1 1'
       - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
@@ -76,14 +120,63 @@ tests:
             exp_annotations:
               summary: 'New in-band mail reached the MIMEFence shadow trap (evaluated).'
               description: 'The shadow trap recorded evaluated for in-band mail in the last 5 minutes. This is shadow-only and changed no verdict. Check the new event "trap" line in /var/log/mimefence/audit.jsonl for its queue ID, score and would-flag result.'
+      - eval_time: 2m
+        alertname: MimefenceTrapFailure
+        exp_alerts: []
+
+  - name: trap failures are not trap lines
+    interval: 1m
+    input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x20'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="timeout"}'
+        values: '0 0 1 1'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="error"}'
+        values: '0 0 1 1'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="queue_full"}'
+        values: '0 0 1 1'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0 0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0 0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MimefenceTrapLine
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: MimefenceTrapFailure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+              status: queue_full
+            exp_annotations:
+              summary: 'The MIMEFence shadow trap failed to evaluate an in-band message (queue_full).'
+              description: 'The shadow trap recorded queue_full for in-band mail in the last 5 minutes instead of evaluated or skipped. This is shadow-only and changed no verdict. Check the new event "trap" line in /var/log/mimefence/audit.jsonl for its status and latency, and check host load and the ONNX runtime on ns3086 if the status is timeout or queue_full.'
+          - exp_labels:
+              severity: warning
+              service: mimefence
+              status: error
+            exp_annotations:
+              summary: 'The MIMEFence shadow trap failed to evaluate an in-band message (error).'
+              description: 'The shadow trap recorded error for in-band mail in the last 5 minutes instead of evaluated or skipped. This is shadow-only and changed no verdict. Check the new event "trap" line in /var/log/mimefence/audit.jsonl for its status and latency, and check host load and the ONNX runtime on ns3086 if the status is timeout or queue_full.'
+          - exp_labels:
+              severity: warning
+              service: mimefence
+              status: timeout
+            exp_annotations:
+              summary: 'The MIMEFence shadow trap failed to evaluate an in-band message (timeout).'
+              description: 'The shadow trap recorded timeout for in-band mail in the last 5 minutes instead of evaluated or skipped. This is shadow-only and changed no verdict. Check the new event "trap" line in /var/log/mimefence/audit.jsonl for its status and latency, and check host load and the ONNX runtime on ns3086 if the status is timeout or queue_full.'
 
   - name: counter reset alone does not alert
     interval: 1m
     input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x20'
       - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
-        values: '0 1 1 0 0 0'
+        values: '1 1 1 0 0 0'
       - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
-        values: '0 1 1 0 0 0'
+        values: '1 1 1 0 0 0'
       - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
         values: '0 0 0 0 0 0'
     alert_rule_test:
@@ -92,4 +185,205 @@ tests:
         exp_alerts: []
       - eval_time: 3m
         alertname: MimefenceTrapWouldFlag
+        exp_alerts: []
+
+  - name: would-flag just before a counter reset still alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x20'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0 0 1 0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0 0 1 0 0 0'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MimefenceTrapLine
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+              status: evaluated
+            exp_annotations:
+              summary: 'New in-band mail reached the MIMEFence shadow trap (evaluated).'
+              description: 'The shadow trap recorded evaluated for in-band mail in the last 5 minutes. This is shadow-only and changed no verdict. Check the new event "trap" line in /var/log/mimefence/audit.jsonl for its queue ID, score and would-flag result.'
+      - eval_time: 3m
+        alertname: MimefenceTrapWouldFlag
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+            exp_annotations:
+              summary: 'A MIMEFence shadow trap probe would have flagged a message.'
+              description: 'The shadow trap recorded a would-flag result in the last 5 minutes. This is shadow-only: no finding, header or verdict changed. Find the new event "trap" line with "would_flag":true in /var/log/mimefence/audit.jsonl and review its queue ID, score and severity.'
+
+  - name: scrape job failed
+    interval: 1m
+    input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x3 0x20'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: MimefenceScrapeDown
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: MimefenceScrapeDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mimefence
+              job: mimefence
+              instance: 127.0.0.1:9091
+            exp_annotations:
+              summary: Prometheus cannot scrape the MIMEFence shadow trap.
+              description: >-
+                The mimefence scrape job has failed for 10m, or it is missing from
+                prometheus.yml, so the shadow trap rules have nothing to read. Check
+                that Prometheus reaches http://127.0.0.1:9091/metrics on ns3086,
+                that the mimefence service is running, and that the job is still in
+                the merged prometheus.yml. Read the target's last error on the
+                Prometheus targets page.
+
+  - name: scrape job missing
+    interval: 1m
+    input_series:
+      - series: 'up{job="node_exporter",instance="127.0.0.1:9100"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: MimefenceScrapeDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: MimefenceScrapeDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mimefence
+              job: mimefence
+            exp_annotations:
+              summary: Prometheus cannot scrape the MIMEFence shadow trap.
+              description: >-
+                The mimefence scrape job has failed for 10m, or it is missing from
+                prometheus.yml, so the shadow trap rules have nothing to read. Check
+                that Prometheus reaches http://127.0.0.1:9091/metrics on ns3086,
+                that the mimefence service is running, and that the job is still in
+                the merged prometheus.yml. Read the target's last error on the
+                Prometheus targets page.
+
+  - name: slow trap probes
+    interval: 1m
+    input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="10"}'
+        values: '0x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="100"}'
+        values: '0x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="1000"}'
+        values: '0x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="5000"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="+Inf"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0x40'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MimefenceTrapSlow
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: MimefenceTrapSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+            exp_annotations:
+              summary: MIMEFence shadow trap probes are slow.
+              description: >-
+                The 95th percentile of mimefence_trap_latency_ms has stayed above
+                1000ms for 15m. The trap timeout is 3s, so slow probes are close to
+                becoming timeouts. This is shadow-only and changed no verdict.
+                Check host load and the ONNX classifier latency on ns3086 before
+                the slow probes turn into timeout outcomes.
+
+  - name: fast trap probes stay quiet
+    interval: 1m
+    input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="10"}'
+        values: '0x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="100"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="1000"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="5000"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_latency_ms_bucket{job="mimefence",le="+Inf"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0x40'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: MimefenceTrapSlow
+        exp_alerts: []
+
+  - name: timeout share is high
+    interval: 1m
+    input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x40'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="timeout"}'
+        values: '0+2x40'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0+8x40'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0x40'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MimefenceTrapTimeoutShare
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: MimefenceTrapTimeoutShare
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mimefence
+            exp_annotations:
+              summary: Timeouts are a large share of MIMEFence shadow trap outcomes.
+              description: >-
+                More than 10% of shadow trap outcomes in the last 30m were
+                timeouts. This is shadow-only and changed no verdict. Check the
+                trap latency histogram and host load on ns3086, and compare with
+                the timeout value in /etc/mimefence/mimefence.json before raising
+                it: a timeout raised without headroom just delays the same failure.
+
+  - name: timeout share is low
+    interval: 1m
+    input_series:
+      - series: 'up{job="mimefence",instance="127.0.0.1:9091"}'
+        values: '1x40'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="timeout"}'
+        values: '0x40'
+      - series: 'mimefence_trap_outcomes_total{job="mimefence",status="evaluated"}'
+        values: '0+10x40'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="medium"}'
+        values: '0x40'
+      - series: 'mimefence_trap_would_flag_total{job="mimefence",severity="high"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: MimefenceTrapTimeoutShare
         exp_alerts: []
