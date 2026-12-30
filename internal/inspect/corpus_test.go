@@ -161,6 +161,40 @@ func TestCorpusCaseErrors(t *testing.T) {
 	}
 }
 
+func TestCorpusPatternRuleCoverage(t *testing.T) {
+	isPatternRule := make(map[string]bool, len(patternRules))
+	for _, rule := range patternRules {
+		isPatternRule[rule.ID] = true
+	}
+	covered := make(map[string][]string, len(patternRules))
+	for _, name := range []string{"corpus.json", "corpus-adversarial.json"} {
+		c, _ := loadCorpusFile(t, name)
+		for _, tc := range c.Cases {
+			var rules []string
+			for _, rule := range tc.Rules {
+				if isPatternRule[rule] {
+					rules = append(rules, rule)
+				}
+			}
+			if len(rules) == 0 {
+				t.Logf("%s/%s: no pattern rules", name, tc.File)
+				continue
+			}
+			t.Logf("%s/%s: %s", name, tc.File, strings.Join(rules, ", "))
+			for _, rule := range rules {
+				covered[rule] = append(covered[rule], name+"/"+tc.File)
+			}
+		}
+	}
+	for _, rule := range patternRules {
+		if cases := covered[rule.ID]; len(cases) == 0 {
+			t.Errorf("pattern rule %s (%s) has no corpus case", rule.ID, rule.Title)
+		} else {
+			t.Logf("pattern rule %s: %d case(s): %s", rule.ID, len(cases), strings.Join(cases, ", "))
+		}
+	}
+}
+
 func BenchmarkParseAndInspectCorpus(b *testing.B) {
 	c, dir := loadCorpus(b)
 	raw := make([][]byte, len(c.Cases))
