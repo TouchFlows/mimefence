@@ -19,7 +19,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/trap"
 )
 
-const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--connection-timeout duration] [--unavailable-action continue|tempfail] [--audit-log path] [--audit-redact-recipients] [--metrics-addr addr] [--block-min-severity medium|high] [--block-rules ids] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
+const milterUsage = "usage: mimefence milter [--config path] [--socket path] [--mode shadow|enforce|quarantine] [--deep-documents] [--scan-timeout duration] [--max-message-bytes n] [--max-connections n] [--connection-timeout duration] [--unavailable-action continue|tempfail] [--audit-log path] [--audit-redact-recipients] [--metrics-addr addr] [--block-min-severity medium|high] [--block-rules ids] [--classifier off|onnx] [--model path] [--tokenizer path] [--threads n] [--timeout duration] [--total-timeout duration]"
 
 func parseConnectionTimeouts(readRaw, idleRaw, writeRaw string) (time.Duration, time.Duration, time.Duration, error) {
 	readTimeout, err := time.ParseDuration(readRaw)
@@ -52,6 +52,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	scanF := addScanFlags(fs)
 	socketFlag := fs.String("socket", "", "Unix socket path (default from config)")
 	modeFlag := fs.String("mode", "", "milter mode: shadow, enforce or quarantine (default from config)")
+	deepDocumentsFlag := fs.Bool("deep-documents", false, "scan deeper document layers in attachments (default from config)")
 	scanTimeoutFlag := fs.Duration("scan-timeout", 0, "whole-scan timeout per message (default from config)")
 	maxMessageFlag := fs.Int("max-message-bytes", 0, "maximum buffered message bytes (0 uses the default from config)")
 	maxConnectionsFlag := fs.Int("max-connections", 0, "maximum concurrent Milter connections (0 uses the default from config)")
@@ -86,6 +87,9 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	if set["mode"] {
 		cfg.Milter.Mode = *modeFlag
 	}
+	if set["deep-documents"] {
+		cfg.Milter.DeepDocuments = *deepDocumentsFlag
+	}
 	if strings.TrimSpace(cfg.Milter.Socket) == "" {
 		fmt.Fprintln(stderr, "mimefence: milter socket must not be empty")
 		return 2
@@ -106,7 +110,7 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	activeClassifier := resolved.classifier
 	activeThresholds := opts.Thresholds
 	gen := newClassifierGeneration(activeClassifier, resolved.closer, resolved.model)
-	scans := newReloadableScanner(milter.Scanner(opts), gen)
+	scans := newReloadableScanner(documentScanFunc(cfg, opts), gen)
 	defer func() { _ = scans.Close() }()
 	scanTimeout, err := time.ParseDuration(cfg.Milter.ScanTimeout)
 	if err != nil {
@@ -291,6 +295,10 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 		if !set["mode"] {
 			next.Milter.Mode = fresh.Milter.Mode
 		}
+		if !set["deep-documents"] {
+			next.Milter.DeepDocuments = fresh.Milter.DeepDocuments
+		}
+		fresh.Milter.DeepDocuments = next.Milter.DeepDocuments
 		if !set["scan-timeout"] {
 			next.Milter.ScanTimeout = fresh.Milter.ScanTimeout
 		}

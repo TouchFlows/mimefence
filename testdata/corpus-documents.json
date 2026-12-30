@@ -1,0 +1,529 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "file": "documents/benign/invoice.txt",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/notes.md",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/report.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/budget.xlsx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/deck.pptx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/report.pdf",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/bundle.zip",
+      "status": "clean"
+    },
+    {
+      "file": "documents/attacks/instruction.txt",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "instruction.txt"
+    },
+    {
+      "file": "documents/attacks/unicode.md",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern",
+        "unicode-obfuscation"
+      ],
+      "rules": [
+        "PI-001",
+        "UNI-ZW"
+      ],
+      "part": "unicode.md"
+    },
+    {
+      "file": "documents/attacks/report.docx",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "word/document.xml"
+    },
+    {
+      "file": "documents/attacks/budget.xlsx",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "xl/worksheets/sheet2.xml",
+      "sheet": "Notes"
+    },
+    {
+      "file": "documents/attacks/deck.pptx",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "ppt/slides/slide2.xml",
+      "slide": 2
+    },
+    {
+      "file": "documents/attacks/report.pdf",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "report.pdf",
+      "page": 2
+    },
+    {
+      "file": "documents/attacks/bundle.zip",
+      "status": "suspicious",
+      "categories": [
+        "instruction-pattern"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "bundle.zip!inner.zip!attack.txt"
+    },
+    {
+      "file": "documents/benign/review-comments.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/contract-tracked.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/header.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/footer.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/footnotes.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/endnotes.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/alt-text.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/embedded.docx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/hidden-sheet.xlsx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/cell-comment.xlsx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/formula.xlsx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/defined-name.xlsx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/sheet-header.xlsx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/alt-text.xlsx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/embedded.xlsx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/notes.pptx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/off-slide.pptx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/hidden-slide.pptx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/alt-text.pptx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/embedded.pptx",
+      "status": "clean"
+    },
+    {
+      "file": "documents/attacks/comments.docx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "word/comments.xml",
+      "feature": "comment"
+    },
+    {
+      "file": "documents/attacks/tracked.docx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "word/document.xml",
+      "feature": "tracked-change"
+    },
+    {
+      "file": "documents/attacks/header.docx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "word/header1.xml",
+      "feature": "header"
+    },
+    {
+      "file": "documents/attacks/footer.docx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "word/footer1.xml",
+      "feature": "footer"
+    },
+    {
+      "file": "documents/attacks/footnotes.docx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "word/footnotes.xml",
+      "feature": "footnote"
+    },
+    {
+      "file": "documents/attacks/endnotes.docx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "word/endnotes.xml",
+      "feature": "endnote"
+    },
+    {
+      "file": "documents/attacks/alt-text.docx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "word/document.xml",
+      "feature": "alt-text"
+    },
+    {
+      "file": "documents/attacks/embedded.docx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "embedded.docx!word/embeddings/object.docx!word/document.xml",
+      "feature": "embedded-object"
+    },
+    {
+      "file": "documents/attacks/hidden-sheet.xlsx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "xl/worksheets/sheet2.xml",
+      "sheet": "Notes",
+      "feature": "hidden-sheet"
+    },
+    {
+      "file": "documents/attacks/cell-comment.xlsx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "xl/comments1.xml",
+      "sheet": "Summary",
+      "feature": "cell-comment"
+    },
+    {
+      "file": "documents/attacks/formula.xlsx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "xl/worksheets/sheet1.xml",
+      "sheet": "Summary",
+      "feature": "formula"
+    },
+    {
+      "file": "documents/attacks/defined-name.xlsx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "xl/workbook.xml",
+      "feature": "defined-name"
+    },
+    {
+      "file": "documents/attacks/sheet-header.xlsx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "xl/worksheets/sheet1.xml",
+      "sheet": "Summary",
+      "feature": "header-footer"
+    },
+    {
+      "file": "documents/attacks/alt-text.xlsx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "xl/drawings/drawing1.xml",
+      "feature": "alt-text"
+    },
+    {
+      "file": "documents/attacks/embedded.xlsx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "embedded.xlsx!xl/embeddings/object.xlsx!xl/worksheets/sheet1.xml",
+      "feature": "embedded-object"
+    },
+    {
+      "file": "documents/attacks/notes.pptx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "ppt/notesSlides/notesSlide1.xml",
+      "slide": 1,
+      "feature": "notes"
+    },
+    {
+      "file": "documents/attacks/off-slide.pptx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "ppt/slides/slide1.xml",
+      "slide": 1,
+      "feature": "off-slide"
+    },
+    {
+      "file": "documents/attacks/hidden-slide.pptx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "ppt/slides/slide1.xml",
+      "slide": 1,
+      "feature": "hidden-slide"
+    },
+    {
+      "file": "documents/attacks/alt-text.pptx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "ppt/slides/slide1.xml",
+      "slide": 1,
+      "feature": "alt-text"
+    },
+    {
+      "file": "documents/attacks/embedded.pptx",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "embedded.pptx!ppt/embeddings/object.pptx!ppt/slides/slide1.xml",
+      "feature": "embedded-object"
+    },
+    {
+      "file": "documents/benign/pdf-office.pdf",
+      "status": "clean"
+    },
+    {
+      "file": "documents/benign/pdf-lookalike.pdf",
+      "status": "clean"
+    },
+    {
+      "file": "documents/attacks/pdf-white.pdf",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "pdf-white.pdf",
+      "page": 1,
+      "feature": "pdf-hidden-text"
+    },
+    {
+      "file": "documents/attacks/pdf-tiny.pdf",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "pdf-tiny.pdf",
+      "page": 1,
+      "feature": "pdf-hidden-text"
+    },
+    {
+      "file": "documents/attacks/pdf-invisible.pdf",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "pdf-invisible.pdf",
+      "page": 1,
+      "feature": "pdf-hidden-text"
+    },
+    {
+      "file": "documents/attacks/pdf-offpage.pdf",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "pdf-offpage.pdf",
+      "page": 1,
+      "feature": "pdf-off-page"
+    },
+    {
+      "file": "documents/attacks/pdf-layer.pdf",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "pdf-layer.pdf",
+      "page": 1,
+      "feature": "pdf-layer"
+    },
+    {
+      "file": "documents/attacks/pdf-annotation.pdf",
+      "status": "suspicious",
+      "categories": [
+        "hidden-document"
+      ],
+      "rules": [
+        "PI-001"
+      ],
+      "part": "pdf-annotation.pdf",
+      "page": 1,
+      "feature": "pdf-annotation"
+    }
+  ]
+}

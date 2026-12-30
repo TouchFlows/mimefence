@@ -198,7 +198,7 @@ func reloadClassifier(scans *reloadableScanner, cfg config.Config, fs *flag.Flag
 		return nil, false, err
 	}
 	gen := newClassifierGeneration(resolved.classifier, resolved.closer, resolved.model)
-	if err := scans.Replace(milter.Scanner(resolved.opts), gen); err != nil {
+	if err := scans.Replace(documentScanFunc(cfg, resolved.opts), gen); err != nil {
 		return resolved.classifier, true, err
 	}
 	return resolved.classifier, true, nil

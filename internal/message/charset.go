@@ -67,6 +67,12 @@ func charsetReader(charset string, input io.Reader) (io.Reader, error) {
 	return bytes.NewBufferString(decodeCharset(data, charset)), nil
 }
 
+// DecodeText converts bytes in a common charset to UTF-8. It exposes the same
+// decoder used for mail parts to standalone document extraction.
+func DecodeText(data []byte, charset string) string {
+	return decodeCharset(data, charset)
+}
+
 // Normalize prepares text for deterministic matching and classifier input.
 // It folds fullwidth ASCII, removes zero-width and other format characters,
 // removes variation selectors, strips Arabic diacritics and tatweel, collapses

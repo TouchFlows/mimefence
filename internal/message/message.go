@@ -218,6 +218,10 @@ type Segment struct {
 	Text      string
 	Offset    int
 	Line      int
+	Sheet     string
+	Slide     int
+	Page      int
+	Feature   string
 }
 
 // Extraction holds the separate text representations and their segments.
@@ -232,15 +236,15 @@ type Extraction struct {
 // Extract builds visible text, hidden text, raw HTML and normalised classifier
 // input from a parsed message. Binary attachments are skipped.
 func Extract(m *Message) Extraction {
-	var ex Extraction
-	var visibleParts, hiddenParts, rawHTML []string
+	var segments []Segment
+	var rawHTML []string
 	for _, part := range m.Parts {
 		if isPDFPart(part) {
-			ex.Segments = append(ex.Segments, extractPDF(part)...)
+			segments = append(segments, extractPDF(part)...)
 			continue
 		}
 		if isZipPart(part) {
-			ex.Segments = append(ex.Segments, extractArchive(part)...)
+			segments = append(segments, extractArchive(part)...)
 			continue
 		}
 		if !part.IsText() {
@@ -250,7 +254,7 @@ func Extract(m *Message) Extraction {
 		if part.MediaType == "text/html" || part.MediaType == "application/xhtml+xml" || isHTMLFileName(part.FileName) {
 			rawHTML = append(rawHTML, text)
 			for _, hs := range analyzeHTML(text) {
-				ex.Segments = append(ex.Segments, Segment{
+				segments = append(segments, Segment{
 					Hidden:    hs.Hidden,
 					Part:      part.Path,
 					FileName:  part.FileName,
@@ -262,14 +266,25 @@ func Extract(m *Message) Extraction {
 			}
 			continue
 		}
-		ex.Segments = append(ex.Segments, Segment{
+		segments = append(segments, Segment{
 			Part:      part.Path,
 			FileName:  part.FileName,
 			MediaType: part.MediaType,
 			Text:      text,
 		})
 	}
-	for _, seg := range ex.Segments {
+	ex := ExtractionFromSegments(segments)
+	ex.RawHTML = strings.Join(rawHTML, "\n")
+	return ex
+}
+
+// ExtractionFromSegments builds visible text, hidden text and normalised
+// classifier input from prepared segments. It is the shared result shape for
+// email extraction and standalone document extraction.
+func ExtractionFromSegments(segments []Segment) Extraction {
+	ex := Extraction{Segments: segments}
+	var visibleParts, hiddenParts []string
+	for _, seg := range segments {
 		norm := Normalize(seg.Text)
 		if norm == "" {
 			continue
@@ -282,7 +297,6 @@ func Extract(m *Message) Extraction {
 	}
 	ex.VisibleText = strings.Join(visibleParts, "\n")
 	ex.HiddenText = strings.Join(hiddenParts, "\n")
-	ex.RawHTML = strings.Join(rawHTML, "\n")
 	ex.ClassifierInput = Normalize(ex.VisibleText + "\n" + ex.HiddenText)
 	return ex
 }
