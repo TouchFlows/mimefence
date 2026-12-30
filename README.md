@@ -21,7 +21,7 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
   fullwidth text, soft hyphens and zero-width characters.
 - Folds mixed Latin, Cyrillic and Greek homoglyphs and detects Unicode
   obfuscation such as bidirectional overrides, invisible tags and zero-width
-  characters.
+  characters. Zero-width non-joiner (ZWNJ) between Persian letters is allowed.
 - Suppresses quoted or discussed instruction text to avoid false positives.
 - Ships benign/attack and adversarial corpora with metrics tests (93 cases,
   0 false positives and 0 false negatives).

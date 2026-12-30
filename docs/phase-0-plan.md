@@ -103,6 +103,13 @@ Agreed observation period; review false positives and negatives; tune rules
 and thresholds; check latency and resource use; alert on partial and
 unavailable scans.
 
+Adversarial corpus review, 30 Dec 2026: `UNI-ZW` flags zero-width characters
+only inside words and allows ZWNJ between Arabic-script letters (normal Persian
+spelling). Pattern checks catch words split by line breaks or markup, HTML
+entity or tag splits, fullwidth or Greek look-alike letters and soft hyphens.
+The corpus tests fail CI on a status or rule mismatch, and each pattern rule
+must have at least one corpus case.
+
 ### Phase 5: user-facing protection
 
 Trusted `X-MIMEFence-*` headers; optional Dovecot Sieve rules; user guidance;
