@@ -108,6 +108,9 @@ case "$SIEVE_QUARANTINE" in
     0|1) ;;
     *) echo "FAIL: SIEVE_QUARANTINE must be 0 or 1" >&2; exit 1 ;;
 esac
+case "$MILTER_TIMEOUT" in
+    ''|*[!0-9]*|0) echo "FAIL: MILTER_TIMEOUT must be a positive number of seconds" >&2; exit 1 ;;
+esac
 SOCKET="${SOCKET:-/var/spool/postfix/mimefence/mimefence.sock}"
 SERVICE="${SERVICE:-mimefence-milter.service}"
 DKIM_KEY="${DKIM_KEY:-}"
@@ -247,11 +250,9 @@ wait_for_milter() {
 
     while [ "$waited" -lt "$timeout" ]; do
         if command -v systemctl >/dev/null 2>&1 &&
-            systemctl is-active --quiet "$SERVICE" && [ -S "$SOCKET" ]; then
-            if ! command -v mimefence >/dev/null 2>&1 ||
-                mimefence health --socket "$SOCKET" >/dev/null 2>&1; then
-                return 0
-            fi
+            systemctl is-active --quiet "$SERVICE" && [ -S "$SOCKET" ] &&
+            mimefence health --socket "$SOCKET" >/dev/null 2>&1; then
+            return 0
         fi
         sleep 1
         waited=$((waited + 1))
@@ -642,6 +643,7 @@ if [ "$FAIL_OPEN" = "1" ]; then
 fi
 
 if [ "$SEND_ENABLED" = "1" ]; then
+    require_cmd mimefence
     note "Waiting up to ${MILTER_TIMEOUT}s for $SERVICE and $SOCKET"
     wait_for_milter "$MILTER_TIMEOUT" ||
         fail "$SERVICE is not active or $SOCKET does not respond after ${MILTER_TIMEOUT}s"
