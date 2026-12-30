@@ -104,9 +104,9 @@ func ModeRank(mode string) int {
 	switch mode {
 	case ModeShadow:
 		return 1
-	case ModeEnforce:
-		return 2
 	case ModeQuarantine:
+		return 2
+	case ModeEnforce:
 		return 3
 	default:
 		return 0

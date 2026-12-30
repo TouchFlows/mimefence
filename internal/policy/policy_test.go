@@ -42,6 +42,16 @@ func TestIsMIMEFenceHeader(t *testing.T) {
 	}
 }
 
+func TestModeRankOrdering(t *testing.T) {
+	shadow, quarantine, enforce := ModeRank(ModeShadow), ModeRank(ModeQuarantine), ModeRank(ModeEnforce)
+	if !(shadow < quarantine && quarantine < enforce) {
+		t.Fatalf("mode ranks = shadow:%d quarantine:%d enforce:%d, want increasing restrictiveness", shadow, quarantine, enforce)
+	}
+	if ModeRank("") != 0 || ModeRank("bogus") != 0 {
+		t.Fatal("unknown mode rank must be 0")
+	}
+}
+
 func TestValidMode(t *testing.T) {
 	if !ValidMode(ModeShadow) {
 		t.Fatal("shadow mode must be valid")
