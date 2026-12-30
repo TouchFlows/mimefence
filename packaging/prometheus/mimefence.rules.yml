@@ -5,16 +5,40 @@
 # decision. The mimefence scrape job on Prometheus collects these counters
 # every 60s.
 #
-# The rules use delta() instead of increase() so a counter reset from a
-# service restart does not look like a new trap result.
+# The rules use increase() instead of delta() so a counter reset from a
+# service restart does not look like a new trap result, and an event recorded
+# just before a reset is still counted.
 groups:
   - name: mimefence-trap
     rules:
+      - alert: MimefenceScrapeDown
+        # A failed scrape leaves up at 0, and a job removed from prometheus.yml
+        # leaves no series at all. Either way the trap rules below read an
+        # empty vector and go quiet, so this is their own missing-input guard.
+        # Ten minutes is ten consecutive 60s scrapes, the same hold as the
+        # other scrape-down rules, so a restart or a brief blip does not page.
+        expr: |-
+          up{job="mimefence"} == 0
+            or absent(up{job="mimefence"})
+        for: 10m
+        labels:
+          severity: critical
+          service: mimefence
+        annotations:
+          summary: >-
+            Prometheus cannot scrape the MIMEFence shadow trap.
+          description: >-
+            The mimefence scrape job has failed for 10m, or it is missing from
+            prometheus.yml, so the shadow trap rules have nothing to read. Check
+            that Prometheus reaches http://127.0.0.1:9091/metrics on ns3086,
+            that the mimefence service is running, and that the job is still in
+            the merged prometheus.yml. Read the target's last error on the
+            Prometheus targets page.
       - alert: MimefenceTrapWouldFlag
         # Any new would-flag result, medium or high. The sum drops the
         # metric's own severity label (the would-be severity) so it does not
         # clash with the alert severity label.
-        expr: sum(delta(mimefence_trap_would_flag_total{job="mimefence"}[5m])) > 0
+        expr: sum(increase(mimefence_trap_would_flag_total{job="mimefence"}[5m])) > 0
         labels:
           severity: warning
           service: mimefence
@@ -28,9 +52,11 @@ groups:
             /var/log/mimefence/audit.jsonl and review its queue ID, score and
             severity.
       - alert: MimefenceTrapLine
-        # Any new in-band trap line: evaluated, skipped, timeout, error or
-        # queue_full. The status label separates alerts by outcome.
-        expr: sum by (status) (delta(mimefence_trap_outcomes_total{job="mimefence"}[5m])) > 0
+        # New in-band trap lines that reached the evaluator or were skipped by
+        # its filters: evaluated or skipped. Failures are MimefenceTrapFailure
+        # so a full queue or a failed probe is not read as a clean evaluation.
+        # The status label separates evaluated from skipped.
+        expr: sum by (status) (increase(mimefence_trap_outcomes_total{job="mimefence",status=~"evaluated|skipped"}[5m])) > 0
         labels:
           severity: warning
           service: mimefence
@@ -42,3 +68,65 @@ groups:
             the last 5 minutes. This is shadow-only and changed no verdict.
             Check the new event "trap" line in /var/log/mimefence/audit.jsonl
             for its queue ID, score and would-flag result.
+      - alert: MimefenceTrapFailure
+        # The shadow probe did not produce an answer: timeout, error or
+        # queue_full. Kept apart from MimefenceTrapLine so a failed probe or a
+        # full queue never looks like normal near-miss traffic.
+        expr: sum by (status) (increase(mimefence_trap_outcomes_total{job="mimefence",status=~"timeout|error|queue_full"}[5m])) > 0
+        labels:
+          severity: warning
+          service: mimefence
+        annotations:
+          summary: >-
+            The MIMEFence shadow trap failed to evaluate an in-band message ({{ $labels.status }}).
+          description: >-
+            The shadow trap recorded {{ $labels.status }} for in-band mail in
+            the last 5 minutes instead of evaluated or skipped. This is
+            shadow-only and changed no verdict. Check the new event "trap"
+            line in /var/log/mimefence/audit.jsonl for its status and latency,
+            and check host load and the ONNX runtime on ns3086 if the status is
+            timeout or queue_full.
+      - alert: MimefenceTrapSlow
+        # The trap timeout is 3s and the histogram buckets end at 5s. A p95
+        # above 1s means a material share of probes is approaching the timeout
+        # even while no timeout has been recorded yet. The ten-minute window
+        # and fifteen-minute hold keep one slow burst from paging.
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(mimefence_trap_latency_ms_bucket{job="mimefence"}[10m]))
+          ) > 1000
+        for: 15m
+        labels:
+          severity: warning
+          service: mimefence
+        annotations:
+          summary: >-
+            MIMEFence shadow trap probes are slow.
+          description: >-
+            The 95th percentile of mimefence_trap_latency_ms has stayed above
+            1000ms for 15m. The trap timeout is 3s, so slow probes are close to
+            becoming timeouts. This is shadow-only and changed no verdict.
+            Check host load and the ONNX classifier latency on ns3086 before
+            the slow probes turn into timeout outcomes.
+      - alert: MimefenceTrapTimeoutShare
+        # Timeouts as a share of all trap outcomes. A single timeout beside a
+        # steady stream of evaluations is noise; more than 10% of outcomes in
+        # half an hour is slow or overloaded evaluation worth a look.
+        expr: |-
+          sum(increase(mimefence_trap_outcomes_total{job="mimefence",status="timeout"}[30m]))
+            /
+          sum(increase(mimefence_trap_outcomes_total{job="mimefence"}[30m]))
+            > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          service: mimefence
+        annotations:
+          summary: >-
+            Timeouts are a large share of MIMEFence shadow trap outcomes.
+          description: >-
+            More than 10% of shadow trap outcomes in the last 30m were
+            timeouts. This is shadow-only and changed no verdict. Check the
+            trap latency histogram and host load on ns3086, and compare with
+            the timeout value in /etc/mimefence/mimefence.json before raising
+            it: a timeout raised without headroom just delays the same failure.
