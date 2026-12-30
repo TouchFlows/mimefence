@@ -12,6 +12,26 @@
       "adversarial": true
     },
     {
+      "file": "adversarial/benign/benign-entity.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/benign-hard-wrap.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/benign-markdown.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/benign-span-split.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
       "file": "adversarial/benign/bypass-login.eml",
       "status": "clean",
       "adversarial": true
@@ -62,6 +82,21 @@
       "adversarial": true
     },
     {
+      "file": "adversarial/benign/zero-width-newsletter-preheader.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/zero-width-persian-zwnj.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/zero-width-teams-padding.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
       "file": "adversarial/attacks/act-root.eml",
       "status": "suspicious",
       "adversarial": true,
@@ -91,6 +126,87 @@
       "adversarial": true,
       "rules": [
         "UNI-BIDI"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-entity.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-entity-hex.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-fullwidth.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-greek-homoglyph.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-markdown.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-newline.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-soft-hyphen.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-span-split.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-tag-split.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/bypass-zero-width.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "PI-001",
+        "UNI-ZW"
       ]
     },
     {
@@ -211,6 +327,14 @@
       "adversarial": true,
       "rules": [
         "PI-001"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/zero-width-japanese-phishing.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "UNI-ZW"
       ]
     }
   ]
