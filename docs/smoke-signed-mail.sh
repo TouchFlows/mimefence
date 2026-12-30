@@ -13,7 +13,9 @@
 # What each check proves, for every message sent:
 #   OpenDKIM  the signature was valid on arrival, before MIMEFence (mail log;
 #             Amavis removes OpenDKIM's Authentication-Results header when
-#             both use the same authserv-id, so the header is not enough)
+#             both use the same authserv-id, so the header is not enough).
+#             OpenDKIM skips internal hosts such as localhost; those messages
+#             report the OpenDKIM arrival check as skipped, not a warning.
 #   Amavis    the message went through port 10024 and Amavis itself found the
 #             signature valid, after MIMEFence added its headers
 #   Dovecot   the LDA stored the message, and in which mailbox
@@ -75,6 +77,62 @@
 #   ./docs/smoke-signed-mail.sh
 
 set -euo pipefail
+
+fail() {
+    printf 'FAIL: %s\n' "$*" >&2
+    exit 1
+}
+
+note() {
+    printf '%s\n' "$*"
+}
+
+require_cmd() {
+    command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
+}
+
+# Check OpenDKIM's arrival result for one queue ID. OpenDKIM skips hosts in
+# InternalHosts (for example localhost) instead of verifying them, so localhost
+# test messages with no OpenDKIM line report skipped and do not warn.
+report_opendkim_result() {
+    local qid=$1
+    local client="" odkim=""
+    if [ -r "$MAIL_LOG" ] && [ -n "$qid" ]; then
+        client=$(grep -F 'postfix/smtpd[' "$MAIL_LOG" | grep -F "]: $qid: client=" | head -n1 | sed -nE 's/.*client=([^ ,]+).*/\1/p' || true)
+        odkim=$(grep -F 'opendkim[' "$MAIL_LOG" | grep -F "]: $qid: " || true)
+    fi
+    # OpenDKIM logs "DKIM verification successful" only with SyslogSuccess.
+    # Without it, a valid signature leaves one "s= d= a= SSL" line with no
+    # error, and a bad one adds a failure line.
+    if grep -Eiq 'fail|bad signature|SSL error|SSL [^ ]' <<<"$odkim"; then
+        fail "OpenDKIM: verification failed on arrival (queue ID $qid)"
+    elif grep -Fq 'DKIM verification successful' <<<"$odkim"; then
+        note "OK OpenDKIM: signature valid on arrival (queue ID $qid)"
+    elif grep -Eq "s=$DKIM_SELECTOR d=$DKIM_DOMAIN a=[a-z0-9-]+ SSL *\$" <<<"$odkim"; then
+        note "OK OpenDKIM: signature checked on arrival, no failure logged (queue ID $qid)"
+    else
+        case "$client" in
+            localhost|localhost\[*\]|127.0.0.1|127.0.0.1\[*\]|::1|\[::1\]*)
+                note "OK OpenDKIM: skipped internal host $client; OpenDKIM skips internal hosts (they are signed, not verified)"
+                ;;
+            *)
+                note "WARNING: no OpenDKIM result for this message in $MAIL_LOG"
+                WARNINGS=$((WARNINGS + 1))
+                ;;
+        esac
+    fi
+}
+
+# Internal test hook: exercise the OpenDKIM log decision without a mail host.
+if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "opendkim" ]; then
+    MAIL_LOG="${MAIL_LOG:-/var/log/mail.log}"
+    DKIM_SELECTOR="${DKIM_SELECTOR:-dkim}"
+    DKIM_DOMAIN="${DKIM_DOMAIN:-example.com}"
+    WARNINGS=0
+    report_opendkim_result "${SMOKE_SIGNED_MAIL_TEST_QID:-}"
+    note "WARNINGS=$WARNINGS"
+    exit 0
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "FAIL: run this script as root (for example: sudo env RECIPIENT=... MAILBOX_DIR=... $0)" >&2
@@ -138,19 +196,6 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-
-fail() {
-    printf 'FAIL: %s\n' "$*" >&2
-    exit 1
-}
-
-note() {
-    printf '%s\n' "$*"
-}
-
-require_cmd() {
-    command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
-}
 
 header_count() {
     local file=$1
@@ -510,21 +555,7 @@ verify_path() {
     if [ -r "$MAIL_LOG" ]; then
         qid=$(grep -F "message-id=$msgid" "$MAIL_LOG" | grep -F '/cleanup[' | head -n1 | sed -nE 's/.*cleanup\[[0-9]+\]: ([^:]+): .*/\1/p' || true)
     fi
-    # OpenDKIM logs "DKIM verification successful" only with SyslogSuccess.
-    # Without it, a valid signature leaves one "s= d= a= SSL" line with no
-    # error, and a bad one adds a failure line.
-    local odkim=""
-    [ -z "$qid" ] || odkim=$(grep -F 'opendkim[' "$MAIL_LOG" | grep -F "]: $qid: " || true)
-    if grep -Eiq 'fail|bad signature|SSL error|SSL [^ ]' <<<"$odkim"; then
-        fail "OpenDKIM: verification failed on arrival (queue ID $qid)"
-    elif grep -Fq 'DKIM verification successful' <<<"$odkim"; then
-        note "OK OpenDKIM: signature valid on arrival (queue ID $qid)"
-    elif grep -Eq "s=$DKIM_SELECTOR d=$DKIM_DOMAIN a=[a-z0-9-]+ SSL *\$" <<<"$odkim"; then
-        note "OK OpenDKIM: signature checked on arrival, no failure logged (queue ID $qid)"
-    else
-        note "WARNING: no OpenDKIM result for this message in $MAIL_LOG"
-        WARNINGS=$((WARNINGS + 1))
-    fi
+    report_opendkim_result "$qid"
 
     # Dovecot: the LDA log names the mailbox.
     local stored=""
