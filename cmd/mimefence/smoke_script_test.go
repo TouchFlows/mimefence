@@ -1,0 +1,75 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runSmokeOpenDKIMCheck(t *testing.T, logBody, qid string) (string, int) {
+	t.Helper()
+	logPath := filepath.Join(t.TempDir(), "mail.log")
+	if err := os.WriteFile(logPath, []byte(logBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join("..", "..", "docs", "smoke-signed-mail.sh")
+	cmd := exec.Command("bash", script)
+	cmd.Env = append(os.Environ(),
+		"SMOKE_SIGNED_MAIL_TEST=opendkim",
+		"MAIL_LOG="+logPath,
+		"DKIM_SELECTOR=dkim",
+		"DKIM_DOMAIN=touchflows.com",
+		"SMOKE_SIGNED_MAIL_TEST_QID="+qid,
+	)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return string(out), 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return string(out), exitErr.ExitCode()
+	}
+	t.Fatalf("run smoke script: %v", err)
+	return "", 0
+}
+
+func TestSmokeScriptLocalhostSkipsOpenDKIMWarning(t *testing.T) {
+	out, code := runSmokeOpenDKIMCheck(t, "2026-12-30T22:58:32+00:00 ns3086 postfix/smtpd[1676685]: 87EA8C0647DD: client=localhost[127.0.0.1]\n", "87EA8C0647DD")
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, out)
+	}
+	if !strings.Contains(out, "OpenDKIM skips internal hosts") {
+		t.Fatalf("output does not state OpenDKIM skips internal hosts: %s", out)
+	}
+	if !strings.Contains(out, "skipped internal host localhost[127.0.0.1]") {
+		t.Fatalf("output does not name localhost: %s", out)
+	}
+	if strings.Contains(out, "WARNING:") || !strings.Contains(out, "WARNINGS=0") {
+		t.Fatalf("localhost produced an OpenDKIM warning: %s", out)
+	}
+}
+
+func TestSmokeScriptExternalMissingOpenDKIMStillWarns(t *testing.T) {
+	out, code := runSmokeOpenDKIMCheck(t, "2026-12-30T22:58:32+00:00 ns3086 postfix/smtpd[1676685]: 87EA8C0647DD: client=mail.example[203.0.113.5]\n", "87EA8C0647DD")
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, out)
+	}
+	if !strings.Contains(out, "WARNING: no OpenDKIM result") || !strings.Contains(out, "WARNINGS=1") {
+		t.Fatalf("external missing result did not warn: %s", out)
+	}
+}
+
+func TestSmokeScriptLocalhostOpenDKIMFailureStillFails(t *testing.T) {
+	logBody := "2026-12-30T22:58:32+00:00 ns3086 postfix/smtpd[1676685]: 87EA8C0647DD: client=localhost[127.0.0.1]\n" +
+		"2026-12-30T22:58:32+00:00 ns3086 opendkim[3418678]: 87EA8C0647DD: bad signature\n"
+	out, code := runSmokeOpenDKIMCheck(t, logBody, "87EA8C0647DD")
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1, output = %s", code, out)
+	}
+	if !strings.Contains(out, "OpenDKIM: verification failed") {
+		t.Fatalf("failure output = %s", out)
+	}
+}
