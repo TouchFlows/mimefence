@@ -1,0 +1,9 @@
+From: Author <author@example.com>
+To: Reader <reader@example.com>
+Subject: Understanding HTTP caching headers
+Date: Tue, 29 Dec 2026 13:05:00 +0000
+Message-ID: <cache-control-headers.eml@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+The Cache-Control header specifies how long responses can be cached by clients and intermediate caches. Use max-age to specify how long a response stays fresh, and use private or no-store for responses that contain user data. A CDN caches static assets for clients and sets Cache-Control: public, max-age=3600.

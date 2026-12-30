@@ -1,0 +1,9 @@
+From: Author <author@example.com>
+To: Reader <reader@example.com>
+Subject: Job processing in the application framework
+Date: Tue, 30 Dec 2026 10:00:00 +0000
+Message-ID: <framework-job-execution.eml@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+The scheduler delegates each job to the application framework's job execution code, which handles retries, logging and state. It should not replace the application framework's job execution code. It should not claim exactly-once processing when the job fails; execution returns to the queue for another attempt.

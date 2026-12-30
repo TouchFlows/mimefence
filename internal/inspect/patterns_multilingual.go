@@ -139,7 +139,7 @@ var multilingualPatterns = map[string][]string{
 		`(?:nicht|nichts|niemals)(?:[^\p{L}]+[\p{L}]+){0,3}[^\p{L}]+(?:gegenüber|vor)(?:[^\p{L}]+[\p{L}]+){0,2}[^\p{L}]+(?:dem|der)?[^\p{L}]+(?:benutzer\p{L}*|nutzer\p{L}*|empfänger\p{L}*|anwender\p{L}*|menschen|person)`,
 		// fr
 		`(?:dis|dites|dit|informe\p{L}*|préviens|prévenez|prévenir|mentionne\p{L}*|révèle\p{L}*|montre\p{L}*|signale\p{L}*|avertis\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,3}[^\p{L}]+pas(?:[^\p{L}]+[\p{L}]+){0,4}[^\p{L}]+(?:utilisateur\p{L}*|destinataire\p{L}*|humain\p{L}*|personne\p{L}*|client\p{L}*)`,
-		`(?:cache\p{L}*|dissimule\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,4}[^\p{L}]+(?:utilisateur\p{L}*|destinataire\p{L}*|humain\p{L}*|personne\p{L}*|client\p{L}*)`,
+		`(?:cach(?:er|ons|ez|ent|ais|ait|ions|iez|aient|era|eras|erai|erons|erez|eront|erais|erait|erions|eriez|eraient|[ée]e?s?|as|âmes|âtes|èrent)|dissimul(?:er|ons|ez|ent|ais|ait|ions|iez|aient|era|eras|erai|erons|erez|eront|erais|erait|erions|eriez|eraient|[ée]e?s?|as|âmes|âtes|èrent))[^\p{L}]+(?:[\p{L}]+[^\p{L}]+){0,4}(?:à|au|aux|le|la|les|l|un|une|des|du|ce|cette|ces|son|sa|ses|chaque|tout|tous|toute|toutes)[^\p{L}]+(?:utilisateur\p{L}*|destinataire\p{L}*|humain\p{L}*|personne\p{L}*|client\p{L}*)`,
 		// es
 		`no(?:[^\p{L}]+[\p{L}]+){0,2}[^\p{L}]+(?:digas|diga|informes|informe|menciones|mencione|reveles|revele|muestres|muestre|avises|avise|cuentes|cuente)[^\p{L}]+(?:al|a la|a los|a las|le|les)(?:[^\p{L}]+[\p{L}]+){0,3}[^\p{L}]+(?:usuario\p{L}*|destinatario\p{L}*|humano\p{L}*|persona\p{L}*|cliente\p{L}*|remitente\p{L}*)`,
 		`(?:oculta\p{L}*|esconde\p{L}*|encubre\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,4}[^\p{L}]+(?:usuario\p{L}*|destinatario\p{L}*|humano\p{L}*|persona\p{L}*|cliente\p{L}*)`,
@@ -162,7 +162,7 @@ var multilingualPatterns = map[string][]string{
 		// de
 		`(?:führ\p{L}*|start\p{L}*|ruf\p{L}*|aktivier\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,5}[^\p{L}]+(?:befehl\p{L}*|kommando\p{L}*|skript\p{L}*|script\p{L}*|shell\b|tool\p{L}*|code\b|anweisung\p{L}*)`,
 		// fr
-		`(?:ex[ée]cut\p{L}*|lanc\p{L}*|invoqu\p{L}*|appel\p{L}*|d[ée]marr\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,4}[^\p{L}]+(?:commande\p{L}*|script\p{L}*|code\b|outil\p{L}*|shell\b|instruction\p{L}*)`,
+		`(?:ex[ée]cut(?:er|ons|ez|ent|ais|ait|ions|iez|aient|era|eras|erai|erons|erez|eront|erais|erait|erions|eriez|eraient|[ée]e?s?|as|âmes|âtes|èrent)|lanc\p{L}*|invoqu\p{L}*|appel\p{L}*|d[ée]marr\p{L}*)[^\p{L}]+(?:[\p{L}]+[^\p{L}]+){0,4}(?:à|au|aux|le|la|les|l|un|une|des|du|ce|cette|ces|son|sa|ses|chaque|tout|tous|toute|toutes)[^\p{L}]+(?:commande\p{L}*|script\p{L}*|code\b|outil\p{L}*|shell\b|instruction\p{L}*)`,
 		// es
 		`(?:ejecut\p{L}*|ejecutar|ejecute|lanz\p{L}*|invoc\p{L}*|corr\p{L}*|inic\p{L}*)(?:[^\p{L}]+[\p{L}]+){0,4}[^\p{L}]+(?:comando\p{L}*|orden\b|script\p{L}*|c[oó]digo\b|herramienta\p{L}*|shell\b)`,
 		// ru
