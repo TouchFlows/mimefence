@@ -38,6 +38,60 @@ func TestSummarizeAuditLog(t *testing.T) {
 	}
 }
 
+func TestSummarizeAuditLogExcludeSmoke(t *testing.T) {
+	input := strings.Join([]string{
+		`{"time":"2026-12-29T10:00:00Z","scanned":true,"status":"clean","smoke":true}`,
+		`{"time":"2026-12-29T10:01:00Z","scanned":true,"status":"suspicious","rules":"CLF-001","smoke":true}`,
+		`{"time":"2026-12-29T10:02:00Z","scanned":true,"status":"clean"}`,
+		`{"time":"2026-12-29T10:03:00Z","scanned":true,"status":"suspicious","rules":"PI-001"}`,
+	}, "\n")
+
+	all, err := summarizeAuditLog(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("summarize all: %v", err)
+	}
+	if all.Events != 4 || all.Scanned != 4 || all.Clean != 2 || all.Suspicious != 2 || all.ExcludedSmoke != 0 {
+		t.Fatalf("all report = %+v", all)
+	}
+
+	filtered, err := summarizeAuditLogWithOptions(strings.NewReader(input), reportOptions{excludeSmoke: true})
+	if err != nil {
+		t.Fatalf("summarize excluding smoke: %v", err)
+	}
+	if filtered.Events != 2 || filtered.Scanned != 2 || filtered.Clean != 1 || filtered.Suspicious != 1 || filtered.ExcludedSmoke != 2 {
+		t.Fatalf("filtered report = %+v", filtered)
+	}
+	if len(filtered.RuleCounts) != 1 || filtered.RuleCounts[0] != (countEntry{Key: "PI-001", Count: 1}) {
+		t.Fatalf("filtered rule counts = %+v", filtered.RuleCounts)
+	}
+}
+
+func TestReportCommandExcludeSmoke(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	data := strings.Join([]string{
+		`{"time":"2026-12-29T10:00:00Z","scanned":true,"status":"suspicious","rules":"CLF-001","smoke":true}`,
+		`{"time":"2026-12-29T10:01:00Z","scanned":true,"status":"suspicious","rules":"PI-001"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runContext(context.Background(), []string{"report", "--audit-log", path, "--exclude-smoke"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	var report auditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (stdout %q)", err, stdout.String())
+	}
+	if report.Events != 1 || report.Scanned != 1 || report.Suspicious != 1 || report.ExcludedSmoke != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	if !strings.Contains(stdout.String(), `"excluded_smoke": 1`) {
+		t.Fatalf("stdout missing excluded_smoke: %s", stdout.String())
+	}
+}
+
 func TestSummarizeAuditLogScriptCounts(t *testing.T) {
 	input := strings.Join([]string{
 		`{"scanned":true,"status":"clean","scripts":["latin"]}`,

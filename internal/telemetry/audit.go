@@ -46,6 +46,7 @@ type AuditEvent struct {
 	Event          string             `json:"event,omitempty"`
 	QueueID        string             `json:"queue_id,omitempty"`
 	External       bool               `json:"external"`
+	Smoke          bool               `json:"smoke,omitempty"`
 	Mode           string             `json:"mode,omitempty"`
 	Recipients     []string           `json:"recipients,omitempty"`
 	Scanned        bool               `json:"scanned"`
