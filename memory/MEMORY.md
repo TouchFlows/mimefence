@@ -5,4 +5,4 @@
 - [Milter DKIM-covered reserved header](milter-dkim-covered-header-reject.md) — external mail with a DKIM-covered X-MIMEFence header is rejected
 - [Dovecot Sieve quarantine rule](dovecot-sieve-quarantine-rule.md) — optional Sieve rule matches all four trusted headers, uses fileinto :create
 - [Deploy path for ns3086](deploy-ns3086-path.md) — Touchflows deploy handles mimefence via go_systemd preset; deploy-on-push on; manual script fallback
-- [ONNX Runtime memory pattern disabled](onnx-memory-pattern.md) — DisableMemPattern cuts the large-scan RSS step; arena cap rejected
+- [ONNX Runtime memory pattern disabled](onnx-memory-pattern.md) — DisableMemPattern cuts the large-scan RSS step; production RSS 488 MiB; alerts tuned to 640/200 MiB
