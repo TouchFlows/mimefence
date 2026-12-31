@@ -134,10 +134,10 @@ groups:
   - name: mimefence-memory
     rules:
       - alert: MimefenceMemoryHigh
-        # Baseline RSS is about 320 MB. Before the memory pattern fix, large
-        # scans pushed production RSS above 560 MB. A sustained RSS above
-        # 512 MiB means a regression or a new native buffer.
-        expr: mimefence_process_resident_memory_bytes{job="mimefence"} > 512 * 1024 * 1024
+        # Post-fix live RSS is about 488 MiB, and one large scan adds about
+        # 90 MB. 640 MiB leaves room for that before firing, while still
+        # catching sustained growth. The old pre-fix peak was about 564 MB.
+        expr: mimefence_process_resident_memory_bytes{job="mimefence"} > 640 * 1024 * 1024
         for: 10m
         labels:
           severity: warning
@@ -146,15 +146,16 @@ groups:
           summary: >-
             MIMEFence process memory is high.
           description: >-
-            Process RSS has stayed above 512 MiB for 10m. Baseline is about
-            320 MB. Check /proc/<pid>/status for the Milter process on ns3086,
-            recent large or slow scans in the Milter log, and the ONNX Runtime
-            memory settings.
+            Process RSS has stayed above 640 MiB for 10m. Live RSS is about
+            488 MiB and the old pre-fix peak was about 564 MB. Check
+            /proc/<pid>/status for the Milter process on ns3086, recent large
+            or slow scans in the Milter log, and the ONNX Runtime memory
+            settings.
       - alert: MimefenceMemoryStep
-        # A large scan adds about 90 MB with the memory pattern disabled. A
-        # rise above 150 MiB in 15m that stays for 5m is more than one large
-        # scan and worth a look.
-        expr: delta(mimefence_process_resident_memory_bytes{job="mimefence"}[15m]) > 150 * 1024 * 1024
+        # Normal warmup after a restart took RSS from about 319 MiB to about
+        # 485 MiB, and delta over 15m reached 178.6 MiB. A rise above 200 MiB
+        # in 15m that stays for 5m is larger than that warmup and worth a look.
+        expr: delta(mimefence_process_resident_memory_bytes{job="mimefence"}[15m]) > 200 * 1024 * 1024
         for: 5m
         labels:
           severity: warning
@@ -163,7 +164,7 @@ groups:
           summary: >-
             MIMEFence process memory rose in a large step.
           description: >-
-            Process RSS rose by more than 150 MiB within 15m and stayed there
-            for 5m. With the memory pattern disabled a large scan adds about
-            90 MB. Check recent slow or large scans on ns3086 and whether the
-            process returns to its baseline.
+            Process RSS rose by more than 200 MiB within 15m and stayed there
+            for 5m. Normal warmup after a restart rose about 166 MiB. Check
+            recent slow or large scans on ns3086 and whether the process
+            returns to its baseline.
