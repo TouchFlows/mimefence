@@ -388,11 +388,11 @@ tests:
         alertname: MimefenceTrapTimeoutShare
         exp_alerts: []
 
-  - name: memory steady at baseline
+  - name: memory steady at live value
     interval: 1m
     input_series:
       - series: 'mimefence_process_resident_memory_bytes{job="mimefence"}'
-        values: '320x40'
+        values: '511705088x40'
     alert_rule_test:
       - eval_time: 25m
         alertname: MimefenceMemoryHigh
@@ -405,7 +405,7 @@ tests:
     interval: 1m
     input_series:
       - series: 'mimefence_process_resident_memory_bytes{job="mimefence"}'
-        values: '629145600x30'
+        values: '734003200x30'
     alert_rule_test:
       - eval_time: 9m
         alertname: MimefenceMemoryHigh
@@ -420,16 +420,30 @@ tests:
             exp_annotations:
               summary: MIMEFence process memory is high.
               description: >-
-                Process RSS has stayed above 512 MiB for 10m. Baseline is about
-                320 MB. Check /proc/<pid>/status for the Milter process on ns3086,
-                recent large or slow scans in the Milter log, and the ONNX Runtime
-                memory settings.
+                Process RSS has stayed above 640 MiB for 10m. Live RSS is about
+                488 MiB and the old pre-fix peak was about 564 MB. Check
+                /proc/<pid>/status for the Milter process on ns3086, recent large
+                or slow scans in the Milter log, and the ONNX Runtime memory
+                settings.
+
+  - name: memory normal warmup does not step
+    interval: 1m
+    input_series:
+      - series: 'mimefence_process_resident_memory_bytes{job="mimefence"}'
+        values: '334450688x5 508940288x25'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MimefenceMemoryStep
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: MimefenceMemoryStep
+        exp_alerts: []
 
   - name: memory rose in a large step
     interval: 1m
     input_series:
       - series: 'mimefence_process_resident_memory_bytes{job="mimefence"}'
-        values: '314572800x5 524288000x25'
+        values: '314572800x5 576716800x25'
     alert_rule_test:
       - eval_time: 10m
         alertname: MimefenceMemoryStep
@@ -444,7 +458,7 @@ tests:
             exp_annotations:
               summary: MIMEFence process memory rose in a large step.
               description: >-
-                Process RSS rose by more than 150 MiB within 15m and stayed there
-                for 5m. With the memory pattern disabled a large scan adds about
-                90 MB. Check recent slow or large scans on ns3086 and whether the
-                process returns to its baseline.
+                Process RSS rose by more than 200 MiB within 15m and stayed there
+                for 5m. Normal warmup after a restart rose about 166 MiB. Check
+                recent slow or large scans on ns3086 and whether the process
+                returns to its baseline.
