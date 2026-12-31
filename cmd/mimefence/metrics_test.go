@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -61,12 +62,14 @@ func TestWriteMetrics(t *testing.T) {
 		},
 	}
 	var b strings.Builder
-	writeMetrics(&b, m, trapSnap)
+	writeMetrics(&b, m, trapSnap, 123456789)
 	out := b.String()
 	for _, want := range []string{
 		"mimefence_milter_scans_total 4\n",
 		"mimefence_milter_unavailable_total 1\n",
 		"mimefence_milter_tempfailed_total 2\n",
+		"# TYPE mimefence_process_resident_memory_bytes gauge\n",
+		"mimefence_process_resident_memory_bytes 123456789\n",
 		"mimefence_milter_scan_duration_ms_bucket{le=\"10\"} 1\n",
 		"mimefence_milter_scan_duration_ms_bucket{le=\"50\"} 1\n",
 		"mimefence_milter_scan_duration_ms_bucket{le=\"100\"} 2\n",
@@ -106,7 +109,7 @@ func TestWriteMetricsEscapesLabels(t *testing.T) {
 		Decisions:   []milter.DecisionCount{{Mode: "shadow", Decision: "continue", Count: 1}},
 	}
 	var b strings.Builder
-	writeMetrics(&b, m, trap.MetricsSnapshot{})
+	writeMetrics(&b, m, trap.MetricsSnapshot{}, 0)
 	out := b.String()
 	for _, want := range []string{
 		`mimefence_milter_rule_matches_total{mode="sh\\adow",rule="PI-\"1\"\n"} 1` + "\n",
@@ -145,6 +148,7 @@ func TestMetricsHandler(t *testing.T) {
 	out := string(body)
 	for _, want := range []string{
 		"mimefence_milter_scans_total 0",
+		"mimefence_process_resident_memory_bytes ",
 		"mimefence_trap_outcomes_total{status=\"evaluated\"} 1",
 		"mimefence_trap_label_changes_total{signal=\"canary\"} 1",
 		"mimefence_trap_would_flag_total{severity=\"medium\"} 1",
@@ -154,6 +158,19 @@ func TestMetricsHandler(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("body missing %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestProcessRSSBytes(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc/self/statm")
+	}
+	rss, err := processRSSBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rss == 0 {
+		t.Fatal("resident memory = 0")
 	}
 }
 

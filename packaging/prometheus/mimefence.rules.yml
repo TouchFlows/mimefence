@@ -1,4 +1,5 @@
-# Alerts for the MIMEFence shadow trap on ns3086 (mx1.touchflows.com).
+# Alerts for the MIMEFence shadow trap and process memory on ns3086
+# (mx1.touchflows.com).
 #
 # The trap runs in shadow mode only. It records metrics and audit lines for
 # clean messages in the near-miss band and never changes a verdict, header or
@@ -130,3 +131,39 @@ groups:
             trap latency histogram and host load on ns3086, and compare with
             the timeout value in /etc/mimefence/mimefence.json before raising
             it: a timeout raised without headroom just delays the same failure.
+  - name: mimefence-memory
+    rules:
+      - alert: MimefenceMemoryHigh
+        # Baseline RSS is about 320 MB. Before the memory pattern fix, large
+        # scans pushed production RSS above 560 MB. A sustained RSS above
+        # 512 MiB means a regression or a new native buffer.
+        expr: mimefence_process_resident_memory_bytes{job="mimefence"} > 512 * 1024 * 1024
+        for: 10m
+        labels:
+          severity: warning
+          service: mimefence
+        annotations:
+          summary: >-
+            MIMEFence process memory is high.
+          description: >-
+            Process RSS has stayed above 512 MiB for 10m. Baseline is about
+            320 MB. Check /proc/<pid>/status for the Milter process on ns3086,
+            recent large or slow scans in the Milter log, and the ONNX Runtime
+            memory settings.
+      - alert: MimefenceMemoryStep
+        # A large scan adds about 90 MB with the memory pattern disabled. A
+        # rise above 150 MiB in 15m that stays for 5m is more than one large
+        # scan and worth a look.
+        expr: delta(mimefence_process_resident_memory_bytes{job="mimefence"}[15m]) > 150 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: warning
+          service: mimefence
+        annotations:
+          summary: >-
+            MIMEFence process memory rose in a large step.
+          description: >-
+            Process RSS rose by more than 150 MiB within 15m and stayed there
+            for 5m. With the memory pattern disabled a large scan adds about
+            90 MB. Check recent slow or large scans on ns3086 and whether the
+            process returns to its baseline.

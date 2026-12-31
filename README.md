@@ -193,8 +193,10 @@ content. An empty value disables it.
 - Metrics: `--metrics-addr 127.0.0.1:9090` serves Prometheus text at `/metrics`
   with the scan counters, the tempfail counter, a scan-duration histogram,
   `mimefence_milter_rule_matches_total{mode,rule}` for each rule found in a
-  scanned message and `mimefence_milter_decisions_total{mode,decision}` for
-  each Milter decision. `rule_matches` counts a rule once per message.
+  scanned message, `mimefence_milter_decisions_total{mode,decision}` for
+  each Milter decision, and `mimefence_process_resident_memory_bytes` for the
+  process resident memory including the ONNX Runtime arena. `rule_matches`
+  counts a rule once per message.
   Leave it empty to disable the listener. The listener has short read and write
   timeouts, and `SIGHUP` moves it when the configured address changes; if the
   new address cannot be opened, the old listener keeps serving. Useful alerts
@@ -545,8 +547,8 @@ The inspection core must be callable without Postfix or an MTA.
 ## Monitoring
 
 `packaging/prometheus/mimefence.rules.yml` has Prometheus alerts for a missing
-scrape, shadow trap lines, trap failures, slow probes, timeout share and a
-would-flag result. Install it as `/etc/prometheus/mimefence.rules.yml`, add it
+scrape, shadow trap lines, trap failures, slow probes, timeout share, a
+would-flag result, high process memory and a large memory step. Install it as `/etc/prometheus/mimefence.rules.yml`, add it
 to `rule_files` in `prometheus.yml`, and reload Prometheus. Test it with
 `promtool test rules packaging/prometheus/mimefence.rules.test.yml`.
 
