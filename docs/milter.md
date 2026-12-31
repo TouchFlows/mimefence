@@ -155,6 +155,53 @@ content. An empty value disables it.
 - It never adds, removes or changes `ARC-*` headers, signed headers such as
   `DKIM-Signature`, or body content.
 
+## Flow
+
+Message flow through the Milter:
+
+```mermaid
+flowchart TD
+    A["Postfix port-25 smtpd connects"] --> B["Milter stages: MAIL FROM, RCPT TO, headers, body"]
+    B --> C["End of message"]
+    C --> D{"External inbound? (port 25, no SASL)"}
+    D -- No --> E["Not scanned; forged headers removed; continue"]
+    D -- Yes --> F{"All recipients mode skip?"}
+    F -- Yes --> R["Reply to Postfix; write audit log; reset"]
+    F -- No --> G["Scan MIME parts, rules, optional classifier"]
+    G --> H["Remove forged headers; add result headers if allowed"]
+    H --> I["Apply decision"]
+    I --> R
+```
+
+Decision at end of message:
+
+```mermaid
+flowchart TD
+    A["Scan result: clean, suspicious or unavailable"] --> B{"Unavailable and unavailable_action=tempfail?"}
+    B -- Yes --> C["Tempfail: Postfix defers the mail"]
+    B -- No --> D{"Status clean or unavailable?"}
+    D -- Yes --> E["Continue delivery"]
+    D -- No --> F{"Suspicious: effective mode?"}
+    F -- Shadow --> G["Continue and add headers"]
+    F -- Quarantine --> H["Continue and mark for Sieve"]
+    F -- Enforce --> I{"Block threshold met?"}
+    I -- Yes --> J["Reject (550)"]
+    I -- No --> K["Continue and add headers"]
+```
+
+Special cases:
+
+| Case | What the Milter does |
+| --- | --- |
+| Non-external mail (other port or SASL) | No scan, no result headers; forged X-MIMEFence-* headers are still removed |
+| All recipients have mode skip | No scan, no result headers, delivery continues |
+| Sender X-MIMEFence-* header covered by DKIM h= tag | Enforce and quarantine: reject. Shadow: keep header, add no result headers |
+| Forged header and change-header not granted | No result headers added |
+| Too many forged X-MIMEFence-* headers | No result headers added; delivery continues |
+| Message over max_message_bytes | Scan skipped; status unavailable |
+| Scan timeout, error or panic | Status unavailable, never clean |
+| Too many open connections | New connection closed; Postfix milter_default_action applies |
+
 ## Install from the Debian package
 
 Releases include a `.deb` for `amd64` and `arm64`, built without the ONNX
