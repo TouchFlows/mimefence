@@ -15,7 +15,9 @@
 #
 # The rule matches only the trusted result headers from the MIMEFence header
 # contract. All four must match: Version 1, Mode quarantine, Status suspicious
-# and Decision quarantine. Shadow mode never sets Mode quarantine.
+# and Decision quarantine. Shadow mode never sets Mode quarantine. Suspicious
+# mail below the configured block threshold has Decision continue and does not
+# match this rule.
 
 require ["fileinto", "mailbox"];
 
