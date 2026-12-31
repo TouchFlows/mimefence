@@ -1,7 +1,10 @@
 # Document introspection plan
 
-Status: plan only. No code, no commits, no deploy. This work is separate from
-the Milter shadow report and the signed-mail smoke script.
+Status: implemented and deployed. Slices 1 to 4 are merged (PR #56 to #59)
+and deployed (`mimefence dev (commit e57ad59f4fad)`). `milter.deep_documents`
+stays off by default (`false`). The shadow-mode trial below ran and passed;
+see its completion record. Slice 5 (text inside images) is not started and
+needs its own plan.
 
 Source: Mark's brief, 30 Dec 2026. Goal: scan a document on its own and look
 deeper into documents than visible plain text, where an AI reading the
@@ -278,7 +281,8 @@ dependency decision from Mark.
 
 ## Shadow-mode trial plan for `milter.deep_documents`
 
-Status: planned, not started. The flag stays off by default (`false`).
+Status: completed 31 Dec 2026. The flag is off again (`false`) and stays off
+until Mark makes a separate decision.
 
 Goal: prove the flag on real signed mail on `ns3086`, in shadow mode only, for
 a short window. No decision or header contract change is allowed.
@@ -320,6 +324,29 @@ Rollback:
 Pass criteria: all normal and attachment smoke checks pass, no delivery or
 header change, and no material latency or memory rise. The result is only a
 record; turning the flag on permanently needs a separate decision.
+
+### Trial result, 31 Dec 2026
+
+- Short soak, 30 minutes (23:28Z to 23:59Z, build `19b95bb1707a`): 5 of 5
+deep smoke cycles passed; 30 scans (15 clean, 15 suspicious, 0 unavailable,
+0 tempfailed); no scan errors; mean scan 142 ms, slowest 1028 ms; all
+decisions `continue`.
+- Long soak, 90 minutes (08:30Z to 10:00Z, build `77d3388a6356`): 45 of 45
+deep smoke cycles passed; 231 scans (96 clean, 135 suspicious, 0
+unavailable, 0 tempfailed); 46 traps evaluated, 0 error, 0 timeout; 0 scan
+errors; mean scan 143 ms, slowest 7759 ms; no scan hit the 30 s timeout.
+- Memory: RSS rose in two steps, each next to a slow or large real scan
+(about 317 MB to 496 MB overall). It stayed flat for about 60 minutes and
+across 30 or more synthetic deep cycles. Extra memory came from the ONNX
+Runtime native arena, not the Go heap and not a per-scan leak. PR #62
+disabled the session memory pattern; the large-scan RSS step fell from about
++139 MB to about +90 MB with no scan time change. That build was deployed and
+passed the shadow smoke check.
+- Restore: `/etc/mimefence/mimefence.json` hash returned to the original
+`0d30dd45...a67d`, no `deep_documents` key is present, the service is active
+and `mimefence health` exited 0.
+- Not verified: synthetic deep smoke mail plus some real inbound mail, not a
+full production traffic profile.
 
 ## Decisions still open for Mark
 
