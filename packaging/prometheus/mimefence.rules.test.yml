@@ -421,10 +421,11 @@ tests:
               summary: MIMEFence process memory is high.
               description: >-
                 Process RSS has stayed above 640 MiB for 10m. Live RSS is about
-                488 MiB and the old pre-fix peak was about 564 MB. Check
-                /proc/<pid>/status for the Milter process on ns3086, recent large
-                or slow scans in the Milter log, and the ONNX Runtime memory
-                settings.
+                488 MiB and one large scan adds about 90 MB, so 640 MiB leaves
+                room for normal use. First checks on ns3086: read the
+                mimefence_process_resident_memory_bytes gauge and VmRSS in
+                /proc/<pid>/status, recent large or slow scans in the Milter log,
+                the ONNX Runtime memory settings, and memory/onnx-memory-pattern.md.
 
   - name: memory normal warmup does not step
     interval: 1m
@@ -459,6 +460,9 @@ tests:
               summary: MIMEFence process memory rose in a large step.
               description: >-
                 Process RSS rose by more than 200 MiB within 15m and stayed there
-                for 5m. Normal warmup after a restart rose about 166 MiB. Check
-                recent slow or large scans on ns3086 and whether the process
-                returns to its baseline.
+                for 5m. Normal warmup after a restart reached a 15m delta of
+                178.6 MiB. First checks on ns3086: read the
+                mimefence_process_resident_memory_bytes gauge and VmRSS in
+                /proc/<pid>/status, recent large or slow scans in the Milter log,
+                the ONNX Runtime memory settings, and memory/onnx-memory-pattern.md.
+                Check whether RSS returns to baseline.
