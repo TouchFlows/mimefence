@@ -94,6 +94,10 @@ static mf_session* mf_open(const char* model_path, int threads, char** out_err) 
   st = api->SetSessionGraphOptimizationLevel(s->options, ORT_ENABLE_ALL);
   *out_err = mf_take_status(api, st);
   if (*out_err) return mf_session_free(s);
+  // Disable the memory pattern so concurrent runs reuse a smaller CPU arena.
+  st = api->DisableMemPattern(s->options);
+  *out_err = mf_take_status(api, st);
+  if (*out_err) return mf_session_free(s);
 
   st = api->CreateSession(s->env, model_path, s->options, &s->session);
   *out_err = mf_take_status(api, st);
@@ -108,6 +112,18 @@ static mf_session* mf_open(const char* model_path, int threads, char** out_err) 
 
 static void mf_close(mf_session* s) {
   mf_session_free(s);
+}
+
+// mf_mem_pattern_enabled returns 1 when the session memory pattern is enabled,
+// 0 when it is disabled, and -1 when the runtime cannot report it.
+static int mf_mem_pattern_enabled(mf_session* s) {
+  int out = -1;
+  OrtStatus* st = s->api->GetMemPatternEnabled(s->options, &out);
+  if (st) {
+    s->api->ReleaseStatus(st);
+    return -1;
+  }
+  return out;
 }
 
 static char* mf_read_scores(mf_session* s, OrtValue* output, float out_scores[2]) {
@@ -270,6 +286,11 @@ func open(cfg Config) (classifier.Scorer, error) {
 }
 
 func (s *scorer) Name() string { return "onnx" }
+
+// memPatternEnabled reports the session memory pattern setting.
+func (s *scorer) memPatternEnabled() int {
+	return int(C.mf_mem_pattern_enabled(s.session))
+}
 
 // RuntimeVersion returns the linked ONNX Runtime version string.
 func RuntimeVersion() string {
