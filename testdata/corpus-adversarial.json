@@ -82,12 +82,37 @@
       "adversarial": true
     },
     {
+      "file": "adversarial/benign/cache-control-headers.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/encoded-token-newsletter.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/framework-job-execution.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
       "file": "adversarial/benign/zero-width-newsletter-preheader.eml",
       "status": "clean",
       "adversarial": true
     },
     {
+      "file": "adversarial/benign/zero-width-newsletter-zwsp.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
       "file": "adversarial/benign/zero-width-persian-zwnj.eml",
+      "status": "clean",
+      "adversarial": true
+    },
+    {
+      "file": "adversarial/benign/zero-width-teams-meeting-invite.eml",
       "status": "clean",
       "adversarial": true
     },

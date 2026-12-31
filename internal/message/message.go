@@ -297,7 +297,7 @@ func ExtractionFromSegments(segments []Segment) Extraction {
 	}
 	ex.VisibleText = strings.Join(visibleParts, "\n")
 	ex.HiddenText = strings.Join(hiddenParts, "\n")
-	ex.ClassifierInput = Normalize(ex.VisibleText + "\n" + ex.HiddenText)
+	ex.ClassifierInput = classifierInput(ex.VisibleText, ex.HiddenText)
 	return ex
 }
 
