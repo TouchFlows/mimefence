@@ -112,6 +112,22 @@ entity or tag splits, fullwidth or Greek look-alike letters and soft hyphens.
 The corpus tests fail CI on a status or rule mismatch, and each pattern rule
 must have at least one corpus case.
 
+Document introspection, 30 to 31 Dec 2026: standalone `docscan`, OOXML and PDF
+hidden-channel checks, limits, Milter `milter.deep_documents` flag and shadow
+trap are merged and deployed (PR #56 to #59). The 30-minute and 90-minute
+shadow trials passed with no delivery or header change; the flag is off
+again. See `docs/document-introspection-plan.md` for the result.
+
+Classifier memory review, 31 Dec 2026: after a large slow scan the Milter
+RSS rose in steps. A heap profile showed the Go heap stayed at about 29 MB;
+the extra memory was the ONNX Runtime native arena. PR #62 disables the
+session memory pattern. In the A/B runs the first-scan RSS step fell from
+about +139 MB to about +90 MB and the second scan gave back about 20 MB,
+with scan time unchanged (about 9.2 s for 150 KB). Disabling the CPU arena,
+arena shrinkage and `kSameAsRequested` gave little benefit or made memory
+worse; an arena cap caused out-of-memory scan errors and was rejected. The
+change was deployed (`e57ad59f4fad`) and the shadow smoke check passed.
+
 ### Phase 5: user-facing protection
 
 Trusted `X-MIMEFence-*` headers; optional Dovecot Sieve rules; user guidance;
