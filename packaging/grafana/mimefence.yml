@@ -1,0 +1,17 @@
+# Grafana file provisioning for the MIMEFence memory dashboard.
+#
+# Install with packaging/grafana/install.sh. The provider reads the dashboard
+# JSON from /var/lib/grafana/dashboards/mimefence; install.sh copies
+# packaging/prometheus/mimefence-dashboard.json there.
+apiVersion: 1
+
+providers:
+  - name: MIMEFence
+    orgId: 1
+    folder: MIMEFence
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards/mimefence

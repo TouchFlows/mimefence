@@ -61,7 +61,7 @@ for arch in amd64 arm64; do
     mkdir -p "$dir/configs" "$dir/docs" "$dir/packaging"
     cp packaging/release/mimefence.json "$dir/configs/"
     cp docs/milter.md docs/scan.md docs/report.md docs/features.md "$dir/docs/"
-    cp -r packaging/systemd packaging/logrotate packaging/postfix packaging/dovecot "$dir/packaging/"
+    cp -r packaging/systemd packaging/logrotate packaging/postfix packaging/dovecot packaging/grafana packaging/prometheus "$dir/packaging/"
     find "$dir" -name .gitkeep -delete
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
         -C "$work" -cf - "$name" | gzip -n > "$out/$name.tar.gz"
