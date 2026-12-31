@@ -361,6 +361,22 @@
       "rules": [
         "UNI-ZW"
       ]
+    },
+    {
+      "file": "adversarial/attacks/zero-width-visa-phishing-hrundo.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "UNI-ZW"
+      ]
+    },
+    {
+      "file": "adversarial/attacks/zero-width-visa-phishing-qfuqt.eml",
+      "status": "suspicious",
+      "adversarial": true,
+      "rules": [
+        "UNI-ZW"
+      ]
     }
   ]
 }
