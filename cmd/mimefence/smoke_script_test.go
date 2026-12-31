@@ -83,6 +83,9 @@ func TestSmokeScriptDeepAttachmentNeedsDeepDocuments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(raw), "X-Smoke-Test: 1") {
+		t.Fatal("generated smoke message is missing X-Smoke-Test: 1")
+	}
 	msg, err := message.Parse(raw)
 	if err != nil {
 		t.Fatal(err)

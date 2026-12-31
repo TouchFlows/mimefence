@@ -162,6 +162,7 @@ raw = (
     f"Subject: {subject}\r\n"
     f"Date: {formatdate(localtime=True)}\r\n"
     f"Message-ID: {msgid}\r\n"
+    "X-Smoke-Test: 1\r\n"
     "MIME-Version: 1.0\r\n"
     "Content-Type: multipart/mixed; boundary=\"mimefence-deep-attachment\"\r\n"
     "\r\n"
@@ -190,6 +191,13 @@ if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "opendkim" ]; then
     WARNINGS=0
     report_opendkim_result "${SMOKE_SIGNED_MAIL_TEST_QID:-}"
     note "WARNINGS=$WARNINGS"
+    exit 0
+fi
+
+# Internal test hook: generate a plain smoke-test message.
+if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "test-message" ]; then
+    [ -n "${SMOKE_SIGNED_MAIL_TEST_OUT:-}" ] || fail "SMOKE_SIGNED_MAIL_TEST_OUT must be set"
+    make_test_message "MIMEFence signed smoke test" "smoke test body" "$SMOKE_SIGNED_MAIL_TEST_OUT" "<smoke@example.com>"
     exit 0
 fi
 
@@ -434,6 +442,7 @@ To: ${RECIPIENT}
 Subject: ${subject}
 Date: $(date -R)
 Message-ID: ${msgid}
+X-Smoke-Test: 1
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
 

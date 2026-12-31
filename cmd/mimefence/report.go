@@ -21,7 +21,7 @@ import (
 	"github.com/TouchFlows/mimefence/internal/verdict"
 )
 
-const reportUsage = "usage: mimefence report --audit-log path [--config path] [--near-miss] [--recent-suspicious] [--since time] [--until time] [--compare-since time] [--compare-until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
+const reportUsage = "usage: mimefence report --audit-log path [--config path] [--near-miss] [--recent-suspicious] [--exclude-smoke] [--since time] [--until time] [--compare-since time] [--compare-until time] [--block-min-severity medium|high] [--block-rules ids] [--candidate-block-rules ids]..."
 
 // countEntry is one ranked item in a report.
 type countEntry struct {
@@ -149,6 +149,7 @@ type auditReport struct {
 	Suspicious          int                              `json:"suspicious"`
 	Unavailable         int                              `json:"unavailable"`
 	Malformed           int                              `json:"malformed"`
+	ExcludedSmoke       int                              `json:"excluded_smoke,omitempty"`
 	EmptyRuleIDFindings int                              `json:"empty_rule_id_findings"`
 	TopRules            []countEntry                     `json:"top_rules,omitempty"`
 	RuleCounts          []countEntry                     `json:"rule_counts,omitempty"`
@@ -172,6 +173,7 @@ type reportOptions struct {
 	compareUntil        time.Time
 	nearMiss            bool
 	recentSuspicious    bool
+	excludeSmoke        bool
 	thresholds          map[string]float64
 	band                trap.Band
 }
@@ -217,6 +219,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	configFlag := fs.String("config", "", "path to JSON config for near-miss thresholds and margins")
 	nearMissFlag := fs.Bool("near-miss", false, "include near-miss band volume from existing audit scores")
 	recentSuspiciousFlag := fs.Bool("recent-suspicious", false, "include recent suspicious events with redacted evidence for false-positive review")
+	excludeSmokeFlag := fs.Bool("exclude-smoke", false, "exclude audit events tagged as smoke tests")
 	sinceFlag := fs.String("since", "", "include events at or after this time (RFC3339 or YYYY-MM-DD UTC)")
 	untilFlag := fs.String("until", "", "include events at or before this time (RFC3339 or YYYY-MM-DD UTC, end of day)")
 	compareSinceFlag := fs.String("compare-since", "", "include comparison events at or after this time (RFC3339 or YYYY-MM-DD UTC)")
@@ -244,6 +247,9 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if set["recent-suspicious"] {
 		opts.recentSuspicious = *recentSuspiciousFlag
+	}
+	if set["exclude-smoke"] {
+		opts.excludeSmoke = *excludeSmokeFlag
 	}
 	cfg, err := loadConfig(*configFlag)
 	if err != nil {
@@ -375,6 +381,7 @@ type auditAccumulator struct {
 	suspicious          int
 	unavailable         int
 	malformed           int
+	excludedSmoke       int
 	emptyRuleIDFindings int
 	rules               map[string]int
 	ruleCounts          map[string]int
@@ -455,6 +462,10 @@ func (a *auditAccumulator) add(r io.Reader) error {
 			if !hasTime || (!a.opts.since.IsZero() && eventTime.Before(a.opts.since)) || (!a.opts.until.IsZero() && eventTime.After(a.opts.until)) {
 				continue
 			}
+		}
+		if a.opts.excludeSmoke && e.Smoke {
+			a.excludedSmoke++
+			continue
 		}
 		a.events++
 		if !e.Scanned {
@@ -627,6 +638,7 @@ func (a *auditAccumulator) report() auditReport {
 		Suspicious:          a.suspicious,
 		Unavailable:         a.unavailable,
 		Malformed:           a.malformed,
+		ExcludedSmoke:       a.excludedSmoke,
 		EmptyRuleIDFindings: a.emptyRuleIDFindings,
 		TopRules:            topCounts(a.rules),
 		RuleCounts:          sortedCounts(a.ruleCounts, 0),

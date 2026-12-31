@@ -58,9 +58,10 @@ func startTestServerWithServer(t *testing.T, cfg Config) (*Server, string) {
 }
 
 type testClient struct {
-	t    *testing.T
-	conn net.Conn
-	r    *bufio.Reader
+	t           *testing.T
+	conn        net.Conn
+	r           *bufio.Reader
+	connectAddr string
 }
 
 func dialTestClient(t *testing.T, sock string) (*testClient, error) {
@@ -73,7 +74,7 @@ func dialTestClient(t *testing.T, sock string) (*testClient, error) {
 		conn.Close()
 		return nil, err
 	}
-	c := &testClient{t: t, conn: conn, r: bufio.NewReader(conn)}
+	c := &testClient{t: t, conn: conn, r: bufio.NewReader(conn), connectAddr: "203.0.113.5"}
 	if err := c.handshakeErr(); err != nil {
 		conn.Close()
 		return nil, err
@@ -191,7 +192,7 @@ func (c *testClient) envelope(port, auth string) {
 	connect.WriteByte(0)
 	connect.WriteByte('4')
 	connect.Write([]byte{0, 0})
-	connect.WriteString("203.0.113.5")
+	connect.WriteString(c.connectAddr)
 	connect.WriteByte(0)
 	c.expectContinue(cmdConnect, connect.Bytes())
 	c.expectContinue(cmdHelo, append([]byte("helo.test"), 0))
@@ -926,7 +927,7 @@ func (c *testClient) envelopeTo(port, auth string, rcpts ...string) {
 	connect.WriteByte(0)
 	connect.WriteByte('4')
 	connect.Write([]byte{0, 0})
-	connect.WriteString("203.0.113.5")
+	connect.WriteString(c.connectAddr)
 	connect.WriteByte(0)
 	c.expectContinue(cmdConnect, connect.Bytes())
 	c.expectContinue(cmdHelo, append([]byte("helo.test"), 0))

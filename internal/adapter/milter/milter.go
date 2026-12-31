@@ -36,6 +36,9 @@ import (
 const (
 	version = 6
 
+	// smokeTestHeaderName tags automated smoke-test mail for report filtering.
+	smokeTestHeaderName = "X-Smoke-Test"
+
 	// MTA -> milter commands.
 	cmdAbort   = 'A'
 	cmdBody    = 'B'
@@ -652,6 +655,8 @@ type session struct {
 	bodyFilePath     string
 	buffered         int
 	tooLarge         bool
+	smokeTest        bool
+	loopbackClient   bool
 }
 
 func (s *session) run(ctx context.Context) error {
@@ -676,7 +681,12 @@ func (s *session) run(ctx context.Context) error {
 			}
 		case cmdMacro:
 			s.handleMacro(data)
-		case cmdConnect, cmdHelo, cmdData, cmdUnknown:
+		case cmdConnect:
+			s.loopbackClient = isLoopbackConnect(data)
+			if err := s.respondContinue(); err != nil {
+				return err
+			}
+		case cmdHelo, cmdData, cmdUnknown:
 			if err := s.respondContinue(); err != nil {
 				return err
 			}
@@ -900,6 +910,9 @@ func (s *session) handleHeader(data []byte) {
 	if name == "" {
 		return
 	}
+	if s.loopbackClient && strings.EqualFold(strings.TrimSpace(name), smokeTestHeaderName) && strings.TrimSpace(value) == "1" {
+		s.smokeTest = true
+	}
 	if policy.IsMIMEFenceHeader(name) {
 		s.trackReserved(name)
 	}
@@ -961,6 +974,30 @@ func (s *session) trackReserved(name string) {
 	info.count++
 	s.reserved[key] = info
 	s.reservedTracked++
+}
+
+// isLoopbackConnect reports whether a Milter CONNECT packet names a loopback
+// client address. The client address comes from the MTA, not from headers, so
+// remote senders cannot claim it. The address is the NUL-terminated string
+// after the hostname, one-byte address family and two-byte port.
+func isLoopbackConnect(data []byte) bool {
+	i := bytes.IndexByte(data, 0)
+	if i < 0 {
+		return false
+	}
+	rest := data[i+1:]
+	if len(rest) < 3 {
+		return false
+	}
+	rest = rest[3:]
+	if j := bytes.IndexByte(rest, 0); j >= 0 {
+		rest = rest[:j]
+	}
+	addr := strings.TrimSpace(string(rest))
+	addr = strings.TrimPrefix(addr, "[")
+	addr = strings.TrimSuffix(addr, "]")
+	ip := net.ParseIP(addr)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (s *session) handleBodyEOM(ctx context.Context) error {
@@ -1102,6 +1139,7 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 	event := telemetry.AuditEvent{
 		QueueID:      queueID,
 		External:     external,
+		Smoke:        s.smokeTest,
 		Mode:         mode,
 		Recipients:   recipients,
 		Scanned:      scan,
@@ -1300,6 +1338,7 @@ func (s *session) resetMessage() {
 	s.closeBodyFile()
 	s.buffered = 0
 	s.tooLarge = false
+	s.smokeTest = false
 	s.recipients = nil
 }
 

@@ -77,6 +77,78 @@ func TestAuditLogCleanExternal(t *testing.T) {
 	}
 }
 
+func TestAuditLogRecordsSmokeTag(t *testing.T) {
+	var mu sync.Mutex
+	var events []telemetry.AuditEvent
+	sock := startTestServer(t, Config{
+		Mode: policy.ModeShadow,
+		AuditLog: func(e telemetry.AuditEvent) {
+			mu.Lock()
+			events = append(events, e)
+			mu.Unlock()
+		},
+		Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+	})
+	c := newTestClient(t, sock)
+	c.connectAddr = "127.0.0.1"
+	_ = c.message("25", "", []testHeader{{"X-Smoke-Test", "1"}, {"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	_ = c.message("25", "", []testHeader{{"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	_ = c.message("25", "", []testHeader{{"X-Smoke-Test", "0"}, {"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 3 {
+		t.Fatalf("audit events = %d, want 3", len(events))
+	}
+	if !events[0].Smoke {
+		t.Fatalf("smoke-tagged event = %+v, want smoke true", events[0])
+	}
+	if events[1].Smoke {
+		t.Fatalf("next event = %+v, want smoke reset to false", events[1])
+	}
+	if events[2].Smoke {
+		t.Fatalf("non-1 smoke header event = %+v, want smoke false", events[2])
+	}
+}
+
+func TestAuditLogSmokeTagOnlyForLoopbackClient(t *testing.T) {
+	cases := []struct {
+		name string
+		addr string
+		want bool
+	}{
+		{"local ipv4", "127.0.0.1", true},
+		{"local ipv6", "::1", true},
+		{"remote client", "203.0.113.5", false},
+		{"missing address", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var events []telemetry.AuditEvent
+			sock := startTestServer(t, Config{
+				Mode: policy.ModeShadow,
+				AuditLog: func(e telemetry.AuditEvent) {
+					mu.Lock()
+					events = append(events, e)
+					mu.Unlock()
+				},
+				Scan: func(context.Context, []byte) verdict.Verdict { return verdict.New(nil) },
+			})
+			c := newTestClient(t, sock)
+			c.connectAddr = tc.addr
+			_ = c.message("25", "", []testHeader{{"X-Smoke-Test", "1"}, {"Content-Type", "text/plain"}}, []byte("Hello"), 1)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(events) != 1 {
+				t.Fatalf("audit events = %d, want 1", len(events))
+			}
+			if events[0].Smoke != tc.want {
+				t.Fatalf("smoke = %v, want %v", events[0].Smoke, tc.want)
+			}
+		})
+	}
+}
+
 func TestAuditLogRecordsRuleNamesAndScores(t *testing.T) {
 	var mu sync.Mutex
 	var events []telemetry.AuditEvent
