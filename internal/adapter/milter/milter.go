@@ -4,8 +4,9 @@
 // The adapter handles external inbound mail only. In shadow mode it adds
 // informational X-MIMEFence-* headers. In enforce mode it rejects suspicious
 // mail that meets the block threshold. In quarantine mode it keeps delivery
-// and tags suspicious mail for a Sieve rule. A scanner error, timeout or
-// protocol failure never rejects a message; by default it lets mail continue,
+// and tags suspicious mail that meets the block threshold for a Sieve rule.
+// Suspicious mail below the threshold continues untouched. A scanner error,
+// timeout or protocol failure never rejects a message; by default it lets mail continue,
 // and unavailable_action=tempfail can defer external mail instead.
 package milter
 
@@ -138,9 +139,11 @@ type Config struct {
 	// Logf receives safe operational logs. Message content is never logged.
 	Logf func(format string, args ...any)
 	// BlockMinSeverity is the minimum finding severity that blocks mail in
-	// enforce mode: "medium" (default, so any finding blocks) or "high".
+	// enforce mode or marks it for quarantine in quarantine mode: "medium"
+	// (default, so any finding blocks) or "high".
 	BlockMinSeverity string
-	// BlockRules limits blocking to these rule IDs. Empty allows all rules.
+	// BlockRules limits blocking and quarantine to these rule IDs. Empty
+	// allows all rules.
 	BlockRules []string
 	// AuditLog receives one structured audit record per handled message. Nil
 	// disables audit logging. Message body content is not included; finding
@@ -1111,9 +1114,10 @@ func (s *session) handleBodyEOM(ctx context.Context) error {
 		s.server.recordScanMetrics(mode, decision, v.Findings)
 	}
 	// Apply the decision. Enforce mode rejects only suspicious mail that meets
-	// the block threshold. Quarantine mode keeps delivery and relies on the
-	// Decision, Mode and Status headers so a Sieve rule can move the message to
-	// a quarantine folder. Everything else continues; an unavailable scan can
+	// the block threshold. Quarantine mode keeps delivery and sets Decision
+	// quarantine only for suspicious mail that meets the block threshold, so a
+	// Sieve rule moves that mail to a quarantine folder. Mail below the threshold
+	// gets Decision continue. Everything else continues; an unavailable scan can
 	// optionally be deferred with DecisionTempfail.
 	switch decision {
 	case policy.DecisionTempfail:

@@ -61,8 +61,8 @@ func runMilter(ctx context.Context, args []string, stderr io.Writer) int {
 	auditLogFlag := fs.String("audit-log", "", "path to audit log file (JSON lines; empty disables)")
 	metricsAddrFlag := fs.String("metrics-addr", "", "HTTP listen address for /metrics (e.g. 127.0.0.1:9090; empty disables)")
 	auditRedactFlag := fs.Bool("audit-redact-recipients", false, "hide recipient local parts in the audit log")
-	blockMinSeverityFlag := fs.String("block-min-severity", "", "minimum finding severity that blocks mail: medium or high (default from config)")
-	blockRulesFlag := fs.String("block-rules", "", "comma-separated rule IDs that block mail (empty allows all rules)")
+	blockMinSeverityFlag := fs.String("block-min-severity", "", "minimum finding severity that blocks mail or marks it for quarantine: medium or high (default from config)")
+	blockRulesFlag := fs.String("block-rules", "", "comma-separated rule IDs that block mail or mark it for quarantine (empty allows all rules)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

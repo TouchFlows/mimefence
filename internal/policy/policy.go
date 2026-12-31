@@ -19,8 +19,10 @@ const (
 	// ModeEnforce rejects suspicious messages while letting clean/unavailable continue.
 	ModeEnforce = "enforce"
 
-	// ModeQuarantine keeps delivery of suspicious mail but marks it with the
-	// mode and status headers so a Sieve rule can move it to a quarantine folder.
+	// ModeQuarantine keeps delivery of suspicious mail. Mail that meets the
+	// block threshold is marked with the mode, status and decision headers so a
+	// Sieve rule can move it to a quarantine folder. Mail below the threshold
+	// gets decision continue and stays in the inbox.
 	ModeQuarantine = "quarantine"
 
 	// ModeSkip means do not scan the message for this recipient.
@@ -439,7 +441,8 @@ type Header struct {
 // is the ShouldBlock result for the findings. Shadow mode and non-suspicious
 // results always continue. Enforce mode rejects only when thresholdBlock is
 // true; suspicious mail below the threshold still continues. Quarantine mode
-// keeps delivery and marks suspicious mail for a Sieve rule.
+// keeps delivery: mail that meets the threshold gets decision quarantine for a
+// Sieve rule, and suspicious mail below the threshold continues untouched.
 func DecisionFor(mode string, v verdict.Verdict, thresholdBlock bool) string {
 	if v.Status != verdict.StatusSuspicious {
 		return DecisionContinue
@@ -451,7 +454,10 @@ func DecisionFor(mode string, v verdict.Verdict, thresholdBlock bool) string {
 		}
 		return DecisionContinue
 	case ModeQuarantine:
-		return DecisionQuarantine
+		if thresholdBlock {
+			return DecisionQuarantine
+		}
+		return DecisionContinue
 	default:
 		return DecisionContinue
 	}

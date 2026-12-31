@@ -119,11 +119,13 @@ runs in `shadow` (default), `enforce` or `quarantine` mode. Shadow mode adds
 informational `X-MIMEFence-*` headers to scanned mail and never changes
 delivery. Enforce mode does the same, but rejects suspicious mail (Milter
 reject, 550) while still letting clean and unavailable mail through.
-Quarantine mode adds the same headers and keeps delivery, marking suspicious
-mail with `X-MIMEFence-Mode: quarantine`, `X-MIMEFence-Status: suspicious` and
-`X-MIMEFence-Decision: quarantine` so a Sieve rule can move it to a quarantine
-folder. It never discards mail. It does not tempfail by default; an operator
-can opt in with `milter.unavailable_action` when a scan is unavailable.
+Quarantine mode adds the same headers and keeps delivery. Suspicious mail that
+meets the block threshold gets `X-MIMEFence-Mode: quarantine`,
+`X-MIMEFence-Status: suspicious` and `X-MIMEFence-Decision: quarantine`, so a
+Sieve rule can move it to a quarantine folder. Suspicious mail below the
+threshold gets `X-MIMEFence-Decision: continue` and stays in the inbox. It never
+discards mail. It does not tempfail by default; an operator can opt in with
+`milter.unavailable_action` when a scan is unavailable.
 
 ```
 mimefence milter [--config path] [--socket path] [--mode shadow]
@@ -157,17 +159,20 @@ content. An empty value disables it.
   recipients the most restrictive mode wins. Mode `skip` means do not scan that
   recipient. If all recipients resolve to `skip`, the message is not scanned.
   Duplicate patterns are rejected. A rule may also set `block_min_severity`
-  (`medium` or `high`) and `block_rules` to override the global enforce
+  (`medium` or `high`) and `block_rules` to override the global block
   threshold and rule filter for matching recipients. An empty value keeps the
   global setting. Unknown or duplicate IDs in a rule's `block_rules` log a
   warning, the same way as the global list.
-- Enforce threshold: `milter.block_min_severity` is `medium` (default, any
-  finding blocks) or `high`. `milter.block_rules` limits blocking to the listed
-  rule IDs. The status header still reports the true scan status. The decision
-  header and the audit log `decision` field state what the Milter did:
-  `continue` when suspicious mail is below the threshold, `reject` when it
-  blocks, `quarantine` for suspicious mail in quarantine mode, and `tempfail`
-  when an unavailable scan is deferred by `unavailable_action=tempfail`. Known
+- Block threshold: `milter.block_min_severity` is `medium` (default, any finding
+  meets the threshold) or `high`. In enforce mode, suspicious mail that meets
+  the threshold is rejected. In quarantine mode, it gets decision `quarantine`;
+  suspicious mail below the threshold gets decision `continue`.
+  `milter.block_rules` limits blocking and quarantine to the listed rule IDs.
+  The status header still reports the true scan status. The decision header and
+  the audit log `decision` field state what the Milter did: `continue` when
+  suspicious mail is below the threshold, `reject` when enforce mode blocks it,
+  `quarantine` when quarantine mode marks it for Sieve, and `tempfail` when an
+  unavailable scan is deferred by `unavailable_action=tempfail`. Known
   rule IDs are `PI-001` to `PI-009`, `UNI-BIDI`, `UNI-TAG`, `UNI-ZW`, `CLF-001`,
   `CLF-002` and `TRP-001`. Unknown or duplicate IDs in `milter.block_rules` log a
   warning at startup and on reload, and do not stop the Milter. `--block-rules`
@@ -472,9 +477,9 @@ lines without it count as medium for a medium threshold and as
 
 ## Sieve rule (quarantine mode)
 
-Quarantine mode keeps delivery and marks suspicious mail. The optional global
-Sieve rule in `packaging/dovecot/mimefence-quarantine.sieve` moves it out of
-the inbox:
+Quarantine mode keeps delivery and marks suspicious mail that meets the block
+threshold. The optional global Sieve rule in
+`packaging/dovecot/mimefence-quarantine.sieve` moves it out of the inbox:
 
 ```sieve
 require ["fileinto", "mailbox"];
@@ -490,9 +495,12 @@ if allof (
 }
 ```
 
-The rule creates the `Quarantine` mailbox on first use. The headers are only
-present when Postfix grants add-header action and no sender-supplied reserved
-header blocked them. Install steps are in the comments of the packaged file.
+The rule matches only `X-MIMEFence-Decision: quarantine`. Suspicious mail below
+the block threshold has `X-MIMEFence-Decision: continue` and stays in the
+inbox. The rule creates the `Quarantine` mailbox on first use. The headers are
+only present when Postfix grants add-header action and no sender-supplied
+reserved header blocked them. Install steps are in the comments of the packaged
+file.
 
 ## Continuous integration
 

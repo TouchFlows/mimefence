@@ -133,8 +133,8 @@ func TestDecisionFor(t *testing.T) {
 		{"enforce suspicious below threshold", ModeEnforce, suspicious, false, DecisionContinue},
 		{"enforce clean", ModeEnforce, clean, false, DecisionContinue},
 		{"enforce unavailable", ModeEnforce, unavailable, false, DecisionContinue},
-		{"quarantine suspicious", ModeQuarantine, suspicious, true, DecisionQuarantine},
-		{"quarantine suspicious below threshold", ModeQuarantine, suspicious, false, DecisionQuarantine},
+		{"quarantine suspicious at threshold", ModeQuarantine, suspicious, true, DecisionQuarantine},
+		{"quarantine suspicious below threshold", ModeQuarantine, suspicious, false, DecisionContinue},
 		{"quarantine clean", ModeQuarantine, clean, false, DecisionContinue},
 		{"unknown mode suspicious", "bogus", suspicious, true, DecisionContinue},
 	}
