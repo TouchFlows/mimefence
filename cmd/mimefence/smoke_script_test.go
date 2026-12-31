@@ -110,6 +110,59 @@ func TestSmokeScriptDeepAttachmentNeedsDeepDocuments(t *testing.T) {
 	}
 }
 
+func runSmokeMessageHook(t *testing.T, hook string) []byte {
+	t.Helper()
+	outPath := filepath.Join(t.TempDir(), "message.eml")
+	script := filepath.Join("..", "..", "docs", "smoke-signed-mail.sh")
+	cmd := exec.Command("bash", script)
+	cmd.Env = append(os.Environ(),
+		"SMOKE_SIGNED_MAIL_TEST="+hook,
+		"SMOKE_SIGNED_MAIL_TEST_OUT="+outPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate %s message: %v\n%s", hook, err, out)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestSmokeScriptQuarantineThresholdMessages(t *testing.T) {
+	cases := []struct {
+		name     string
+		hook     string
+		ruleID   string
+		severity verdict.Severity
+	}{
+		{"high_attack", "high-message", "PI-001", verdict.SeverityHigh},
+		{"unizw", "unizw-message", "UNI-ZW", verdict.SeverityMedium},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := runSmokeMessageHook(t, tc.hook)
+			if !strings.Contains(string(raw), "X-Smoke-Test: 1") {
+				t.Fatal("generated smoke message is missing X-Smoke-Test: 1")
+			}
+			msg, err := message.Parse(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scan := inspect.ScanExtraction(context.Background(), message.Extract(msg), inspect.Options{})
+			if scan.Status != verdict.StatusSuspicious {
+				t.Fatalf("scan status = %q, want suspicious", scan.Status)
+			}
+			for _, f := range scan.Findings {
+				if f.RuleID == tc.ruleID && f.Severity == tc.severity {
+					return
+				}
+			}
+			t.Fatalf("findings = %+v, want %s with severity %s", scan.Findings, tc.ruleID, tc.severity)
+		})
+	}
+}
+
 func TestSmokeScriptLocalhostOpenDKIMFailureStillFails(t *testing.T) {
 	logBody := "2026-12-30T22:58:32+00:00 ns3086 postfix/smtpd[1676685]: 87EA8C0647DD: client=localhost[127.0.0.1]\n" +
 		"2026-12-30T22:58:32+00:00 ns3086 opendkim[3418678]: 87EA8C0647DD: bad signature\n"
