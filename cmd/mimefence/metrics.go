@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,12 +101,31 @@ func newMetricsHandler(srv *milter.Server, trapMetrics *trap.Metrics) http.Handl
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		writeMetrics(w, srv.Metrics(), trapMetrics.Snapshot())
+		rss, _ := processRSSBytes()
+		writeMetrics(w, srv.Metrics(), trapMetrics.Snapshot(), rss)
 	})
 	return mux
 }
 
-func writeMetrics(w io.Writer, m milter.Metrics, t trap.MetricsSnapshot) {
+// processRSSBytes returns the process resident set size from /proc/self/statm.
+// It includes native memory such as the ONNX Runtime arena.
+func processRSSBytes() (uint64, error) {
+	data, err := os.ReadFile("/proc/self/statm")
+	if err != nil {
+		return 0, err
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) < 2 {
+		return 0, fmt.Errorf("statm has %d fields", len(fields))
+	}
+	pages, err := strconv.ParseUint(fields[1], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("statm resident pages: %w", err)
+	}
+	return pages * uint64(os.Getpagesize()), nil
+}
+
+func writeMetrics(w io.Writer, m milter.Metrics, t trap.MetricsSnapshot, rss uint64) {
 	counter := func(name, help string, value uint64) {
 		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s counter\n%s %d\n", name, help, name, name, value)
 	}
@@ -116,6 +136,7 @@ func writeMetrics(w io.Writer, m milter.Metrics, t trap.MetricsSnapshot) {
 	counter("mimefence_milter_rejected_total", "Suspicious messages rejected in enforce mode.", m.Rejected)
 	counter("mimefence_milter_quarantined_total", "Suspicious messages tagged for quarantine in quarantine mode.", m.Quarantined)
 	counter("mimefence_milter_tempfailed_total", "Messages deferred because the scan was unavailable.", m.Tempfailed)
+	fmt.Fprintf(w, "# HELP mimefence_process_resident_memory_bytes Resident memory size of the process in bytes.\n# TYPE mimefence_process_resident_memory_bytes gauge\nmimefence_process_resident_memory_bytes %d\n", rss)
 
 	fmt.Fprint(w, "# HELP mimefence_milter_scan_duration_ms Scan duration in milliseconds.\n# TYPE mimefence_milter_scan_duration_ms histogram\n")
 	var cumulative uint64
