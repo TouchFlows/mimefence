@@ -245,6 +245,54 @@ with open(out, "w", encoding="utf-8", newline="") as f:
 PY
 }
 
+# Look in MAILBOX_DIR, its new/ or cur/ sibling, and the Junk, Spam and
+# Quarantine folders, so a message opened by a mail client or filed by Sieve
+# is still found. After a send, only files newer than this run are opened.
+find_message() {
+    local dir=${1%/}
+    local subject=$2
+    local root=$dir
+    case "$dir" in */new|*/cur) root=${dir%/*} ;; esac
+    local d candidate
+    for d in "$dir" "$root/new" "$root/cur" "$root/.Junk/new" "$root/.Junk/cur" "$root/.Spam/new" "$root/.Spam/cur" "$root/.Quarantine/new" "$root/.Quarantine/cur"; do
+        [ -d "$d" ] || continue
+        for candidate in "$d"/*; do
+            [ -f "$candidate" ] || continue
+            [ -z "$SENT_EML" ] || [ "$candidate" -nt "$WORK_DIR/start" ] || continue
+            if grep -Fq "Subject: $subject" "$candidate" 2>/dev/null; then
+                printf '%s\n' "$candidate"
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+wait_for_message() {
+    local dir=$1
+    local subject=$2
+    local timeout=$3
+    local waited=0
+
+    while [ "$waited" -lt "$timeout" ]; do
+        if message=$(find_message "$dir" "$subject"); then
+            sleep 1 # let the LDA write its log line
+            # A mail client can move the file from new/ to cur/ during the
+            # wait. Look it up again if the old path is gone.
+            if [ ! -f "$message" ]; then
+                message=$(find_message "$dir" "$subject" || true)
+            fi
+            if [ -n "$message" ] && [ -f "$message" ]; then
+                printf '%s\n' "$message"
+                return 0
+            fi
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    return 1
+}
+
 # Internal test hook: exercise the OpenDKIM log decision without a mail host.
 if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "opendkim" ]; then
     MAIL_LOG="${MAIL_LOG:-/var/log/mail.log}"
@@ -281,6 +329,19 @@ fi
 if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "unizw-message" ]; then
     [ -n "${SMOKE_SIGNED_MAIL_TEST_OUT:-}" ] || fail "SMOKE_SIGNED_MAIL_TEST_OUT must be set"
     make_unizw_message "$SMOKE_SIGNED_MAIL_TEST_OUT" "MIMEFence UNI-ZW medium smoke test" "<unizw-smoke@example.com>" "mimefence-smoke@example.com" "user@example.com"
+    exit 0
+fi
+
+# Internal test hook: exercise wait_for_message without a mail host.
+# SMOKE_SIGNED_MAIL_TEST_MOVE_TO moves the message to a new path during the
+# wait, like a mail client moving new/ to cur/.
+if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "wait-message" ]; then
+    WORK_DIR=""
+    SENT_EML=""
+    if [ -n "${SMOKE_SIGNED_MAIL_TEST_MOVE_TO:-}" ]; then
+        ( sleep 0.5; for f in "${SMOKE_SIGNED_MAIL_TEST_DIR}"/*; do [ -f "$f" ] && mv "$f" "$SMOKE_SIGNED_MAIL_TEST_MOVE_TO"; done ) &
+    fi
+    wait_for_message "${SMOKE_SIGNED_MAIL_TEST_DIR:?}" "${SMOKE_SIGNED_MAIL_TEST_SUBJECT:?}" "${SMOKE_SIGNED_MAIL_TEST_TIMEOUT:-5}" || exit 1
     exit 0
 fi
 
@@ -401,47 +462,6 @@ print(
     total("mimefence_trap_would_flag_total"),
 )
 PY
-}
-
-# Look in MAILBOX_DIR, its new/ or cur/ sibling, and the Junk, Spam and
-# Quarantine folders, so a message opened by a mail client or filed by Sieve
-# is still found. After a send, only files newer than this run are opened.
-find_message() {
-    local dir=${1%/}
-    local subject=$2
-    local root=$dir
-    case "$dir" in */new|*/cur) root=${dir%/*} ;; esac
-    local d candidate
-    for d in "$dir" "$root/new" "$root/cur" "$root/.Junk/new" "$root/.Junk/cur" "$root/.Spam/new" "$root/.Spam/cur" "$root/.Quarantine/new" "$root/.Quarantine/cur"; do
-        [ -d "$d" ] || continue
-        for candidate in "$d"/*; do
-            [ -f "$candidate" ] || continue
-            [ -z "$SENT_EML" ] || [ "$candidate" -nt "$WORK_DIR/start" ] || continue
-            if grep -Fq "Subject: $subject" "$candidate" 2>/dev/null; then
-                printf '%s\n' "$candidate"
-                return 0
-            fi
-        done
-    done
-    return 1
-}
-
-wait_for_message() {
-    local dir=$1
-    local subject=$2
-    local timeout=$3
-    local waited=0
-
-    while [ "$waited" -lt "$timeout" ]; do
-        if message=$(find_message "$dir" "$subject"); then
-            sleep 1 # let the LDA write its log line
-            printf '%s\n' "$message"
-            return 0
-        fi
-        sleep 2
-        waited=$((waited + 2))
-    done
-    return 1
 }
 
 # Wait for the Milter service and a responsive socket before sending. A deploy
