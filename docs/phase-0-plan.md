@@ -131,7 +131,8 @@ change was deployed (`e57ad59f4fad`) and the shadow smoke check passed.
 ### Phase 5: user-facing protection
 
 Trusted `X-MIMEFence-*` headers; optional Dovecot Sieve rules; user guidance;
-Roundcube work only once the header contract is stable.
+SOGo, Thunderbird and Outlook work (plan: `docs/phase-5-sogo-plan.md`) only
+once the header contract is stable.
 
 ### Phase 6: FOSS release
 

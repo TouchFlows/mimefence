@@ -391,5 +391,5 @@ The rule matches only `X-MIMEFence-Decision: quarantine`. Suspicious mail below
 the block threshold has `X-MIMEFence-Decision: continue` and stays in the
 inbox. The rule creates the `Quarantine` mailbox on first use. The headers are
 only present when Postfix grants add-header action and no sender-supplied
-reserved header blocked them. Install steps are in the comments of the packaged
-file.
+reserved header blocked them. Install steps, the SOGo filter order and rollback
+are in [SOGo and the Sieve quarantine rule](sogo.md).
