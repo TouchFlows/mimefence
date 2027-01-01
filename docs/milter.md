@@ -171,41 +171,49 @@ flowchart TD
     A["Postfix port-25 smtpd connects"] --> B["Milter stages: MAIL FROM, RCPT TO, headers, body"]
     B --> C["End of message"]
     C --> D{"External inbound? (port 25, no SASL)"}
-    D -- No --> E["Not scanned; forged headers removed; continue"]
+    D -- No --> N["No scan; remove uncovered forged headers if allowed; no result headers"]
     D -- Yes --> F{"All recipients mode skip?"}
-    F -- Yes --> R["Reply to Postfix; write audit log; reset"]
+    F -- Yes --> N
     F -- No --> G["Scan MIME parts, rules, optional classifier"]
-    G --> H["Remove forged headers; add result headers if allowed"]
-    H --> I["Apply decision"]
-    I --> R
+    G --> H["Remove uncovered forged headers if allowed; apply DKIM-covered header rule"]
+    H --> I["Decide delivery"]
+    I --> J{"Decision"}
+    J -- tempfail --> T["Tempfail response; no result headers"]
+    J -- reject --> X["Reject response (550); no result headers"]
+    J -- "continue or quarantine" --> S["Add result headers if allowed; continue response"]
+    N --> R["Write audit log; reset message"]
+    T --> R
+    X --> R
+    S --> R
 ```
 
-Decision at end of message:
+Decision at end of message for external scanned mail:
 
 ```mermaid
 flowchart TD
-    A["Scan result: clean, suspicious or unavailable"] --> B{"Unavailable and unavailable_action=tempfail?"}
-    B -- Yes --> C["Tempfail: Postfix defers the mail"]
-    B -- No --> D{"Status clean or unavailable?"}
-    D -- Yes --> E["Continue delivery"]
-    D -- No --> F{"Suspicious: effective mode?"}
-    F -- Shadow --> G["Continue and add headers"]
-    F -- Quarantine --> H["Continue and mark for Sieve"]
-    F -- Enforce --> I{"Block threshold met?"}
-    I -- Yes --> J["Reject (550)"]
-    I -- No --> K["Continue and add headers"]
+    A["End of external scanned message"] --> B{"Sender X-MIMEFence-* header covered by DKIM h= tag?"}
+    B -- "Yes, enforce or quarantine" --> R["Reject (550); no result headers"]
+    B -- No --> C{"Scan result: clean, suspicious or unavailable"}
+    C --> D{"Unavailable and unavailable_action=tempfail?"}
+    D -- Yes --> T["Tempfail: Postfix defers the mail; no result headers"]
+    D -- No --> E{"Suspicious?"}
+    E -- No --> CONT["Continue; add result headers if allowed"]
+    E -- Yes --> F{"Effective mode and block threshold"}
+    F -- "Shadow, or below block threshold" --> CONT
+    F -- "Quarantine, threshold met" --> Q["Continue; decision quarantine; add result headers if allowed"]
+    F -- "Enforce, threshold met" --> R
 ```
 
 Special cases:
 
 | Case | What the Milter does |
 | --- | --- |
-| Non-external mail (other port or SASL) | No scan, no result headers; forged X-MIMEFence-* headers are still removed |
-| All recipients have mode skip | No scan, no result headers, delivery continues |
-| Sender X-MIMEFence-* header covered by DKIM h= tag | Enforce and quarantine: reject. Shadow: keep header, add no result headers |
-| Forged header and change-header not granted | No result headers added |
-| Too many forged X-MIMEFence-* headers | No result headers added; delivery continues |
-| Message over max_message_bytes | Scan skipped; status unavailable |
+| Non-external mail (other port or SASL) | No scan and no result headers. Uncovered forged `X-MIMEFence-*` headers are removed when change-header is granted; a DKIM-covered header is kept |
+| All recipients have mode skip | No scan and no result headers; uncovered forged headers are removed when change-header is granted; delivery continues |
+| Sender `X-MIMEFence-*` header covered by DKIM h= tag | External mail in enforce or quarantine: reject. Shadow, skip or non-external mail: keep the header and add no result headers |
+| Forged header and change-header not granted | No result headers added; the forged header is kept |
+| Too many forged `X-MIMEFence-*` headers | No result headers added; delivery continues |
+| Message over max_message_bytes | Scan skipped; status unavailable; result headers follow the unavailable rules |
 | Scan timeout, error or panic | Status unavailable, never clean |
 | Too many open connections | New connection closed; Postfix milter_default_action applies |
 
