@@ -46,6 +46,40 @@ jobs:
           /tmp/prometheus/promtool check rules packaging/prometheus/mimefence.rules.yml
           /tmp/prometheus/promtool test rules packaging/prometheus/mimefence.rules.test.yml
 
+  licences:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check licences
+        run: packaging/release/licence-check.sh
+      - name: Build packages
+        run: packaging/release/build.sh v0.0.0-test dist
+      - name: Check SBOM and checksums
+        run: |
+          sbom=dist/mimefence_0.0.0-test.cdx.json
+          test -s "$sbom"
+          (cd dist && sha256sum -c SHA256SUMS)
+          for arch in amd64 arm64; do
+              tar -tzf "dist/mimefence_0.0.0-test_linux_${arch}.tar.gz" | grep -qx "mimefence_0.0.0-test_linux_${arch}/mimefence_0.0.0-test.cdx.json"
+              dpkg-deb -c "dist/mimefence_0.0.0-test_${arch}.deb" | grep -q "usr/share/doc/mimefence/mimefence_0.0.0-test.cdx.json"
+          done
+          python3 - <<'PY'
+          import json
+          bom = json.load(open("dist/mimefence_0.0.0-test.cdx.json"))
+          assert bom["bomFormat"] == "CycloneDX", bom["bomFormat"]
+          assert bom["specVersion"] == "1.5", bom["specVersion"]
+          licences = {c["name"]: c["licenses"][0]["license"]["id"] for c in bom["components"]}
+          assert licences.get("golang.org/x/text") == "BSD-3-Clause", licences
+          assert licences.get("Fortress-XS") == "Apache-2.0", licences
+          assert licences.get("onnxruntime") == "MIT", licences
+          print("SBOM OK:", len(bom["components"]), "components")
+          PY
+
   onnx:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -76,6 +110,11 @@ jobs:
           echo "fa87fecd9bce2bca8ad1e4363fe33f255dde7741a2bb99ed09b262a670413632  /tmp/fortress-xs/model.int8.onnx" | sha256sum -c -
           curl -fsSL -o /tmp/fortress-xs/tokenizer.json "$base/tokenizer.json"
           echo "6e071433b53f3d8900c5753325e27d698ececb778454ea7f413e46183e77f5b5  /tmp/fortress-xs/tokenizer.json" | sha256sum -c -
+          curl -fsSL -o /tmp/fortress-xs/README.md "$base/README.md"
+      - name: Check upstream licences
+        run: |
+          test "$(packaging/release/licence-check.sh --id /tmp/onnxruntime/LICENSE)" = MIT
+          test "$(packaging/release/licence-check.sh --id /tmp/fortress-xs/README.md)" = Apache-2.0
       - name: Run ONNX tests
         env:
           MIMEFENCE_FORTRESS_MODEL: /tmp/fortress-xs/model.int8.onnx

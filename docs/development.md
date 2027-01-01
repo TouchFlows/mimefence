@@ -31,6 +31,27 @@ The inspection core must be callable without Postfix or an MTA.
 - `core`: CGO-disabled build, vet and tests.
 - `onnx`: installs ONNX Runtime 1.30.0 and runs the ONNX-tagged tests with the
   race detector, including the real Fortress-XS model test.
+- `licences`: runs `packaging/release/licence-check.sh`, builds the packages
+  with `packaging/release/build.sh`, and checks the SBOM and `SHA256SUMS`.
+
+## Licences and SBOM
+
+`packaging/release/licence-check.sh` checks that the project (`Apache-2.0`),
+the Go standard library, every Go module in the `mimefence` binary and the
+external components in `packaging/release/external-components.tsv` use an
+allowed licence (`Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`,
+`0BSD`). It fails on any other or unknown licence. The release build runs it
+before it builds any package. The `onnx` CI job also checks the licence text
+in the ONNX Runtime tarball and the licence field in the Fortress-XS model
+card.
+
+`packaging/release/sbom.sh VERSION OUTPUT` writes a CycloneDX 1.5 SBOM for the
+`mimefence` binary. The output lists the project, the Go standard library, the
+Go modules and the external components (Fortress-XS and ONNX Runtime) with
+their licence identifiers. The timestamp comes from `SOURCE_DATE_EPOCH`, so
+the same commit gives the same SBOM. `build.sh` writes it to
+`dist/mimefence_<version>.cdx.json`, adds it to the release archives and
+Debian packages, and includes it in `SHA256SUMS`.
 
 ## Version
 
@@ -53,7 +74,8 @@ Without those flags, the command uses the commit from the release `.deploy-versi
    ```
 
 3. `.github/workflows/release.yml` tests and installs the package, then creates a
-   **draft** release with archives, `.deb` packages and `SHA256SUMS`.
+   **draft** release with archives, `.deb` packages, the CycloneDX SBOM and
+   `SHA256SUMS`.
 4. Edit the notes on GitHub and publish the draft.
 
 A tag with a suffix, such as `v0.1.0-rc1`, is marked as a pre-release. To build

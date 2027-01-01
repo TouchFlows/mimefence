@@ -31,6 +31,10 @@ jobs:
           cache: false
       - name: Build packages
         run: packaging/release/build.sh v0.0.0-test dist
+      - name: SBOM and checksums are present
+        run: |
+          test -s dist/mimefence_0.0.0-test.cdx.json
+          (cd dist && sha256sum -c SHA256SUMS)
       - name: Install the package
         run: |
           echo "postfix postfix/main_mailer_type select No configuration" | sudo debconf-set-selections
