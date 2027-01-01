@@ -560,6 +560,22 @@ would-flag result, high process memory and a large memory step. Install it as `/
 to `rule_files` in `prometheus.yml`, and reload Prometheus. Test it with
 `promtool test rules packaging/prometheus/mimefence.rules.test.yml`.
 
+`packaging/prometheus/mimefence-dashboard.json` is a Grafana dashboard for the
+MIMEFence memory, scan rate, scan count and scan latency metrics. It expects a
+Prometheus data source with uid `prometheus`. To install it with Grafana file
+provisioning, run as root on the Grafana host:
+
+```bash
+sudo packaging/grafana/install.sh
+```
+
+The installer puts `packaging/grafana/mimefence.yml` at
+`/etc/grafana/provisioning/dashboards/mimefence.yml` and copies the dashboard
+JSON to `/var/lib/grafana/dashboards/mimefence/mimefence-dashboard.json`. The
+dashboard appears in the `MIMEFence` folder. Grafana loads it within 30
+seconds. To reload at once, send an authenticated
+`POST /api/admin/provisioning/dashboards/reload` request to Grafana.
+
 ## Take part
 
 Found an attack it misses, or a harmless email it flags?
