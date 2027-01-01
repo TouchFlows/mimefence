@@ -68,9 +68,9 @@
 # suspicious.
 #
 # In enforce mode the script sends a clean message (delivered) and a
-# suspicious message (rejected with an SMTP 5xx reply and not delivered). It
-# also sends a signed message with a DKIM-covered X-MIMEFence-* header and
-# requires rejection.
+# high-severity PI-001 attack message (rejected with an SMTP 5xx reply and not
+# delivered). It also sends a signed message with a DKIM-covered X-MIMEFence-*
+# header and requires rejection.
 #
 # In quarantine mode with milter.block_min_severity high, the script sends a
 # clean message, a medium-severity UNI-ZW message and a high-severity PI-001
@@ -1118,20 +1118,20 @@ if [ "$MODE" = "enforce" ]; then
     [ "$clean_decision" = "continue" ] || fail "clean message decision = $clean_decision, want continue"
 
     if [ "$SEND_ENABLED" = "1" ]; then
-        note "Sending suspicious signed test mail (subject: $SUSPICIOUS_SUBJECT) - expect rejection"
+        note "Sending high-severity PI-001 signed test mail (subject: $HIGH_ATTACK_SUBJECT) - expect rejection"
         set +e
-        send_signed_message suspicious "$SUSPICIOUS_SUBJECT" "$SUSPICIOUS_BODY"
+        send_high_attack_message "$HIGH_ATTACK_SUBJECT"
         send_rc=$?
         set -e
         if [ "$send_rc" -eq 10 ]; then
-            note "Suspicious message rejected as expected"
+            note "High-severity attack message rejected as expected"
         elif [ "$send_rc" -eq 0 ]; then
-            fail "suspicious message was accepted in enforce mode"
+            fail "high-severity attack message was accepted in enforce mode"
         else
-            fail "suspicious message could not be sent, so rejection was not tested"
+            fail "high-severity attack message could not be sent, so rejection was not tested"
         fi
-        if susp_msg=$(find_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT"); then
-            fail "suspicious message present in mailbox in enforce mode: $susp_msg"
+        if attack_msg=$(find_message "$MAILBOX_DIR" "$HIGH_ATTACK_SUBJECT"); then
+            fail "high-severity attack message present in mailbox in enforce mode: $attack_msg"
         fi
 
         note "Sending signed test mail with a DKIM-covered forged MIMEFence header (subject: $COVERED_FORGED_SUBJECT) - expect rejection"
@@ -1150,7 +1150,7 @@ if [ "$MODE" = "enforce" ]; then
             fail "DKIM-covered forged-header message present in mailbox in enforce mode: $covered_msg"
         fi
     fi
-    note "Enforce check passed: suspicious message not delivered, DKIM-covered forged header rejected"
+    note "Enforce check passed: high-severity attack not delivered, DKIM-covered forged header rejected"
 fi
 
 # --- Quarantine mode: clean and medium continue, high attack quarantined ---
