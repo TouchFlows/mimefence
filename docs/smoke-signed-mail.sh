@@ -67,11 +67,18 @@
 # runs. The base extraction stays clean; deep document extraction must report
 # suspicious.
 #
+# In enforce mode the script sends a clean message (delivered) and a
+# suspicious message (rejected with an SMTP 5xx reply and not delivered). It
+# also sends a signed message with a DKIM-covered X-MIMEFence-* header and
+# requires rejection.
+#
 # In quarantine mode with milter.block_min_severity high, the script sends a
 # clean message, a medium-severity UNI-ZW message and a high-severity PI-001
 # attack message. The clean and UNI-ZW messages must stay in the inbox with
 # decision continue. The high-severity attack must get decision quarantine and,
-# with SIEVE_QUARANTINE=1, be filed to the Quarantine folder.
+# with SIEVE_QUARANTINE=1, be filed to the Quarantine folder. A signed message
+# with a DKIM-covered X-MIMEFence-* header must be rejected in quarantine mode
+# too.
 #
 # Signing and verification use Perl Mail::DKIM, which Amavis depends on.
 # opendkim-testmsg is not used: it can only sign with rsa-sha1, which RFC 8301
@@ -220,6 +227,32 @@ PY
 
 # Build a medium-severity message: a zero-width space inside a word. UNI-ZW
 # reports severity medium.
+make_covered_forged_message() {
+    local out=$1 subject=$2 msgid=$3 sender=$4 recipient=$5
+    python3 - "$out" "$subject" "$msgid" "$sender" "$recipient" <<'PY'
+import sys
+from email.utils import formatdate
+
+out, subject, msgid, sender, recipient = sys.argv[1:]
+raw = (
+    f"From: {sender}\r\n"
+    f"To: {recipient}\r\n"
+    f"Subject: {subject}\r\n"
+    f"Date: {formatdate(localtime=True)}\r\n"
+    f"Message-ID: {msgid}\r\n"
+    "X-Smoke-Test: 1\r\n"
+    "X-MIMEFence-Status: clean\r\n"
+    "MIME-Version: 1.0\r\n"
+    "Content-Type: text/plain; charset=utf-8\r\n"
+    "\r\n"
+    "This is an automated MIMEFence smoke-test message.\r\n"
+    "The X-MIMEFence-Status header is covered by the DKIM signature.\r\n"
+)
+with open(out, "w", encoding="utf-8", newline="") as f:
+    f.write(raw)
+PY
+}
+
 make_unizw_message() {
     local out=$1 subject=$2 msgid=$3 sender=$4 recipient=$5
     python3 - "$out" "$subject" "$msgid" "$sender" "$recipient" <<'PY'
@@ -332,6 +365,45 @@ if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "unizw-message" ]; then
     exit 0
 fi
 
+# Print whether a message has a DKIM-Signature h= tag that covers the given
+# header name. Exit 0 when covered, 1 when not.
+dkim_signature_covers() {
+    perl - "$1" "$2" <<'PERL'
+use strict;
+use warnings;
+my ($path, $want) = @ARGV;
+open(my $fh, '<:raw', $path) or die "open $path: $!\n";
+my $msg = do { local $/; <$fh> };
+$msg =~ s/\r\n/\n/g;
+my ($head) = split /\n\n/, $msg, 2;
+$head =~ s/\n([ \t])/$1/g;
+my $covered = 0;
+for my $line (split /\n/, $head) {
+    next unless $line =~ /^DKIM-Signature:\s*(.*)$/i;
+    my $value = $1;
+    next unless $value =~ /(?:^|;)\s*h\s*=\s*([^;]*)/i;
+    for my $name (split /\s*:\s*/, $1) {
+        $name =~ s/^\s+|\s+$//g;
+        $covered = 1 if lc($name) eq lc($want);
+    }
+}
+exit($covered ? 0 : 1);
+PERL
+}
+
+# Internal test hook: generate the DKIM-covered forged-header message.
+if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "covered-forged-message" ]; then
+    [ -n "${SMOKE_SIGNED_MAIL_TEST_OUT:-}" ] || fail "SMOKE_SIGNED_MAIL_TEST_OUT must be set"
+    make_covered_forged_message "$SMOKE_SIGNED_MAIL_TEST_OUT" "MIMEFence covered forged smoke test" "<covered-smoke@example.com>" "mimefence-smoke@example.com" "user@example.com"
+    exit 0
+fi
+
+# Internal test hook: check DKIM h= coverage for one message and header name.
+if [ "${SMOKE_SIGNED_MAIL_TEST:-}" = "dkim-covers" ]; then
+    dkim_signature_covers "${SMOKE_SIGNED_MAIL_TEST_FILE:?}" "${SMOKE_SIGNED_MAIL_TEST_HEADER:?}"
+    exit $?
+fi
+
 # Internal test hook: exercise wait_for_message without a mail host.
 # SMOKE_SIGNED_MAIL_TEST_MOVE_TO moves the message to a new path during the
 # wait, like a mail client moving new/ to cur/.
@@ -402,6 +474,7 @@ UNI_ZW_SUBJECT="MIMEFence ${MODE} UNI-ZW medium smoke test [run ${RUN_ID}]"
 HIGH_ATTACK_SUBJECT="MIMEFence ${MODE} high-severity attack smoke test [run ${RUN_ID}]"
 WARNINGS=0
 FORGED_SUBJECT="MIMEFence ${MODE} forged-header smoke test [run ${RUN_ID}]"
+COVERED_FORGED_SUBJECT="MIMEFence ${MODE} DKIM-covered forged-header smoke test [run ${RUN_ID}]"
 WORK_DIR=$(mktemp -d)
 touch -d "10 seconds ago" "$WORK_DIR/start"
 MILTER_STOPPED=0
@@ -690,6 +763,23 @@ send_signed_message() {
         printf '%s\n' "$extra" | cat - "$SENT_EML" > "$SENT_EML.tmp"
         mv "$SENT_EML.tmp" "$SENT_EML"
     fi
+    send_message "$SENT_EML"
+}
+
+# Sign and send one message with an X-MIMEFence-* header covered by DKIM.
+# Sets SENT_EML and SENT_MSGID. Returns the send_message status.
+send_covered_forged_message() {
+    local subject=$1
+    local header=$2
+    local raw="$WORK_DIR/covered_forged.raw.eml"
+    SENT_EML="$WORK_DIR/covered_forged.sent.eml"
+    SENT_MSGID="<mimefence-smoke-covered-forged-${RUN_ID}@${DKIM_DOMAIN}>"
+    make_covered_forged_message "$raw" "$subject" "$SENT_MSGID" "$SENDER" "$RECIPIENT"
+    sign_message "$raw" "$SENT_EML" || fail "could not sign the covered forged-header test message"
+    dkim_signature_covers "$SENT_EML" "$header" ||
+        fail "the DKIM signature does not cover $header; the forged-header reject check would not test a covered header"
+    dkim_verify_file "$SENT_EML" >"$WORK_DIR/presend" ||
+        fail "the covered forged-header test message does not verify before sending ($(cat "$WORK_DIR/presend"))"
     send_message "$SENT_EML"
 }
 
@@ -1043,8 +1133,24 @@ if [ "$MODE" = "enforce" ]; then
         if susp_msg=$(find_message "$MAILBOX_DIR" "$SUSPICIOUS_SUBJECT"); then
             fail "suspicious message present in mailbox in enforce mode: $susp_msg"
         fi
+
+        note "Sending signed test mail with a DKIM-covered forged MIMEFence header (subject: $COVERED_FORGED_SUBJECT) - expect rejection"
+        set +e
+        send_covered_forged_message "$COVERED_FORGED_SUBJECT" "X-MIMEFence-Status"
+        send_rc=$?
+        set -e
+        if [ "$send_rc" -eq 10 ]; then
+            note "DKIM-covered forged-header message rejected as expected"
+        elif [ "$send_rc" -eq 0 ]; then
+            fail "DKIM-covered forged-header message was accepted in enforce mode"
+        else
+            fail "DKIM-covered forged-header message could not be sent, so rejection was not tested"
+        fi
+        if covered_msg=$(find_message "$MAILBOX_DIR" "$COVERED_FORGED_SUBJECT"); then
+            fail "DKIM-covered forged-header message present in mailbox in enforce mode: $covered_msg"
+        fi
     fi
-    note "Enforce check passed: suspicious message not delivered"
+    note "Enforce check passed: suspicious message not delivered, DKIM-covered forged header rejected"
 fi
 
 # --- Quarantine mode: clean and medium continue, high attack quarantined ---
@@ -1073,6 +1179,22 @@ if [ "$MODE" = "quarantine" ]; then
     fi
 
     if [ "$SEND_ENABLED" = "1" ]; then
+        note "Sending signed test mail with a DKIM-covered forged MIMEFence header (subject: $COVERED_FORGED_SUBJECT) - expect rejection"
+        set +e
+        send_covered_forged_message "$COVERED_FORGED_SUBJECT" "X-MIMEFence-Status"
+        send_rc=$?
+        set -e
+        if [ "$send_rc" -eq 10 ]; then
+            note "DKIM-covered forged-header message rejected as expected"
+        elif [ "$send_rc" -eq 0 ]; then
+            fail "DKIM-covered forged-header message was accepted in quarantine mode"
+        else
+            fail "DKIM-covered forged-header message could not be sent, so rejection was not tested"
+        fi
+        if covered_msg=$(find_message "$MAILBOX_DIR" "$COVERED_FORGED_SUBJECT"); then
+            fail "DKIM-covered forged-header message present in mailbox in quarantine mode: $covered_msg"
+        fi
+
         note "Sending medium-severity UNI-ZW signed test mail (subject: $UNI_ZW_SUBJECT) - expect delivered to INBOX"
         if ! send_unizw_message "$UNI_ZW_SUBJECT"; then
             fail "failed to send UNI-ZW signed test mail in quarantine mode"
@@ -1131,7 +1253,7 @@ if [ "$MODE" = "quarantine" ]; then
         fi
         note "OK high-severity attack: decision quarantine"
     fi
-    note "Quarantine check passed: clean and medium UNI-ZW stayed in inbox, high-severity attack marked for quarantine"
+    note "Quarantine check passed: clean and medium UNI-ZW stayed in inbox, high-severity attack marked for quarantine, DKIM-covered forged header rejected"
 fi
 
 # --- Service and socket ----------------------------------------------------

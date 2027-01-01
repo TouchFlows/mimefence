@@ -34,5 +34,12 @@ deploy. A pass needs all of these:
    `/mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/.mimefence-shadow/new`.
    That recipient has a `recipient_policies` rule with mode `shadow`.
 
+   For the enforce-mode reject checks, including the DKIM-covered forged
+   header rejection, use the enforce test recipient
+   `mark.tamis+mimefence-enforce@touchflows.com` with
+   `MAILBOX_DIR`
+   `/mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/.mimefence-enforce/new`
+   and `MODE=enforce`. Its `recipient_policies` rule has mode `enforce`.
+
 Report each command's exit status and output. If any check fails, report the
 failure; do not call the deploy verified.

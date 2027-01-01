@@ -33,5 +33,23 @@ sudo env \
   bash /tmp/mimefence-smoke-signed-mail.sh
 ```
 
-Backup of the production config before the change:
-`/etc/mimefence/mimefence.json.bak-20270101-174306`.
+## Enforce test recipient
+
+A second recipient policy has mode `enforce` for
+`mark.tamis+mimefence-enforce@touchflows.com`, which saves to the
+`mimefence-enforce` folder. Use it for `MODE=enforce`:
+
+```bash
+sudo env \
+  RECIPIENT=mark.tamis+mimefence-enforce@touchflows.com \
+  MAILBOX_DIR=/mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/.mimefence-enforce/new \
+  MODE=enforce TIMEOUT=120 \
+  bash /tmp/mimefence-smoke-signed-mail.sh
+```
+
+The enforce smoke check covers clean delivery, suspicious rejection and
+rejection of a DKIM-covered forged `X-MIMEFence-*` header.
+
+Backups of the production config before the changes:
+`/etc/mimefence/mimefence.json.bak-20270101-174306` and the later enforce
+backup in `/etc/mimefence/`.
