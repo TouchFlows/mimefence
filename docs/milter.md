@@ -299,9 +299,10 @@ ONNX classifier, do not use this package: the service would refuse to start.
     ./docs/smoke-signed-mail.sh
   ```
 
-  The script checks that the clean message is delivered, that the suspicious
-  message is rejected with an SMTP 5xx reply, and that a signed message with a
-  DKIM-covered forged `X-MIMEFence-*` header is rejected and not delivered.
+  The script checks that the clean message is delivered, that the
+  high-severity attack message is rejected with an SMTP 5xx reply, and that a
+  signed message with a DKIM-covered forged `X-MIMEFence-*` header is rejected
+  and not delivered.
 - `docs/install-onnx-host.sh` installs ONNX Runtime 1.30.0 and the
   Fortress-XS model files on the mail host. Run it as root after the binary is
   installed. It fails if the classifier cannot load.
