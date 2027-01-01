@@ -633,7 +633,8 @@ my $msg = do { local $/; <$fh> };
 $msg =~ s/\r?\n/\r\n/g;
 my $dkim = Mail::DKIM::Signer->new(
     Algorithm => 'rsa-sha256', Method => 'relaxed/relaxed',
-    Domain => $domain, Selector => $selector, KeyFile => $key);
+    Domain => $domain, Selector => $selector, KeyFile => $key,
+    Headers => 'X-MIMEFence-Status');
 $dkim->PRINT($msg);
 $dkim->CLOSE;
 my $out = $dkim->signature->as_string . "\r\n" . $msg;
