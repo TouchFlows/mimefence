@@ -895,6 +895,62 @@ func TestPerRecipientPolicyMostRestrictive(t *testing.T) {
 	}
 }
 
+func TestPerRecipientPolicyShadowOverridesQuarantine(t *testing.T) {
+	sock := startTestServer(t, Config{
+		Mode:             policy.ModeQuarantine,
+		BlockMinSeverity: "high",
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityHigh}})
+		},
+		RecipientPolicies: []policy.RecipientRule{
+			{Pattern: "smoke+shadow@example.com", Mode: policy.ModeShadow},
+		},
+	})
+	c := newTestClient(t, sock)
+	c.envelopeTo("25", "", "<smoke+shadow@example.com>")
+	c.expectContinue(cmdData, nil)
+	c.header(testHeader{"From", "a@b.com"})
+	c.expectContinue(cmdEOH, nil)
+	c.expectContinue(cmdBody, []byte("hello"))
+	responses := c.eom()
+	last := responses[len(responses)-1]
+	if last.cmd != respContinue {
+		t.Fatalf("expected continue for shadow recipient, got %q (responses=%+v)", last.cmd, responses)
+	}
+	adds := addedMap(responses)
+	if adds[policy.HeaderModeName] != policy.ModeShadow || adds[policy.HeaderDecisionName] != policy.DecisionContinue {
+		t.Fatalf("headers = %+v, want mode shadow and decision continue", adds)
+	}
+}
+
+func TestPerRecipientPolicyUnmatchedKeepsQuarantine(t *testing.T) {
+	sock := startTestServer(t, Config{
+		Mode:             policy.ModeQuarantine,
+		BlockMinSeverity: "high",
+		Scan: func(context.Context, []byte) verdict.Verdict {
+			return verdict.New([]verdict.Finding{{RuleID: "PI-001", Severity: verdict.SeverityHigh}})
+		},
+		RecipientPolicies: []policy.RecipientRule{
+			{Pattern: "smoke+shadow@example.com", Mode: policy.ModeShadow},
+		},
+	})
+	c := newTestClient(t, sock)
+	c.envelopeTo("25", "", "<other@example.com>")
+	c.expectContinue(cmdData, nil)
+	c.header(testHeader{"From", "a@b.com"})
+	c.expectContinue(cmdEOH, nil)
+	c.expectContinue(cmdBody, []byte("hello"))
+	responses := c.eom()
+	last := responses[len(responses)-1]
+	if last.cmd != respContinue {
+		t.Fatalf("expected continue for unmatched recipient, got %q (responses=%+v)", last.cmd, responses)
+	}
+	adds := addedMap(responses)
+	if adds[policy.HeaderModeName] != policy.ModeQuarantine || adds[policy.HeaderDecisionName] != policy.DecisionQuarantine {
+		t.Fatalf("headers = %+v, want mode quarantine and decision quarantine", adds)
+	}
+}
+
 func TestPerRecipientBlockThresholdOverride(t *testing.T) {
 	sock := startTestServer(t, Config{
 		Mode: policy.ModeEnforce,

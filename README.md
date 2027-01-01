@@ -155,8 +155,10 @@ severities, decision, classifier scores and duration. It never logs message
 content. An empty value disables it.
 - Per-recipient policy: `milter.recipient_policies` is an ordered JSON array of
   `{ "match": "...", "mode": "..." }` rules. `match` can be an exact address,
-  `@domain`, `*@domain`, or `*`. The first match wins for a recipient; across
-  recipients the most restrictive mode wins. Mode `skip` means do not scan that
+  `@domain`, `*@domain`, or `*`. The first match wins for a recipient;
+  unmatched recipients use the global `milter.mode`. Across recipients the most
+  restrictive mode wins. A rule can set a less restrictive mode than the
+  global mode. Mode `skip` means do not scan that
   recipient. If all recipients resolve to `skip`, the message is not scanned.
   Duplicate patterns are rejected. A rule may also set `block_min_severity`
   (`medium` or `high`) and `block_rules` to override the global block

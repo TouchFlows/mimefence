@@ -44,8 +44,11 @@ severities, decision, classifier scores and duration. It never logs message
 content. An empty value disables it.
 - Per-recipient policy: `milter.recipient_policies` is an ordered JSON array of
   `{ "match": "...", "mode": "..." }` rules. `match` can be an exact address,
-  `@domain`, `*@domain`, or `*`. The first match wins for a recipient; across
-  recipients the most restrictive mode wins. Mode `skip` means do not scan that
+  `@domain`, `*@domain`, or `*`. The first match wins for a recipient;
+  unmatched recipients use the global `milter.mode`. Across recipients the most
+  restrictive mode wins. A rule can set a less restrictive mode than the
+  global mode, for example a shadow-mode test recipient while the global mode
+  is `quarantine`. Mode `skip` means do not scan that
   recipient. If all recipients resolve to `skip`, the message is not scanned.
   Duplicate patterns are rejected. A rule may also set `block_min_severity`
   (`medium` or `high`) and `block_rules` to override the global block
@@ -265,7 +268,23 @@ ONNX classifier, do not use this package: the service would refuse to start.
   the filesystem read-only. Keep config and model paths under `/etc`, `/opt`,
   `/var/lib` or `/usr/local`, not under a home directory.
 - A host smoke-check script is included at `docs/smoke-signed-mail.sh` for the
-  signed-mail path.
+  signed-mail path. When the global mode is `quarantine` and the shadow smoke
+  check must still pass, add a recipient policy for a dedicated shadow test
+  recipient and send the test mail to that address. On ns3086:
+
+  ```bash
+  # /etc/mimefence/mimefence.json: milter.recipient_policies
+  # {"match": "mark.tamis+mimefence-shadow@touchflows.com", "mode": "shadow"}
+  sudo env \
+    RECIPIENT=mark.tamis+mimefence-shadow@touchflows.com \
+    MAILBOX_DIR=/mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/.mimefence-shadow/new \
+    MODE=shadow \
+    ./docs/smoke-signed-mail.sh
+  ```
+
+  Dovecot saves the plus-addressed detail to the `mimefence-shadow` folder, so
+  the shadow test mail stays out of the inbox. The global `milter.mode` stays
+  `quarantine` for all other recipients.
 - `docs/install-onnx-host.sh` installs ONNX Runtime 1.30.0 and the
   Fortress-XS model files on the mail host. Run it as root after the binary is
   installed. It fails if the classifier cannot load.
