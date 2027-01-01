@@ -60,7 +60,7 @@ for arch in amd64 arm64; do
     cp LICENSE README.md SECURITY.md "$work/THIRD_PARTY_LICENSES" "$dir/"
     mkdir -p "$dir/configs" "$dir/docs" "$dir/packaging"
     cp packaging/release/mimefence.json "$dir/configs/"
-    cp docs/milter.md docs/scan.md docs/report.md docs/features.md "$dir/docs/"
+    cp docs/milter.md docs/scan.md docs/report.md docs/features.md docs/user-guide.md "$dir/docs/"
     cp -r packaging/systemd packaging/logrotate packaging/postfix packaging/dovecot packaging/grafana packaging/prometheus "$dir/packaging/"
     find "$dir" -name .gitkeep -delete
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
@@ -79,7 +79,7 @@ for arch in amd64 arm64; do
         > "$deb/usr/lib/systemd/system/mimefence-milter.service"
     install -d "$doc"
     cat LICENSE "$work/THIRD_PARTY_LICENSES" > "$doc/copyright"
-    install -m 0644 README.md docs/milter.md docs/scan.md docs/report.md docs/features.md "$doc/"
+    install -m 0644 README.md docs/milter.md docs/scan.md docs/report.md docs/features.md docs/user-guide.md "$doc/"
     install -D -m 0644 packaging/postfix/mimefence.cf "$doc/examples/mimefence.cf"
     install -D -m 0644 packaging/dovecot/mimefence-quarantine.sieve "$doc/examples/mimefence-quarantine.sieve"
     install -d "$deb/DEBIAN"
