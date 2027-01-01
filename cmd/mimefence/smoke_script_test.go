@@ -163,6 +163,68 @@ func TestSmokeScriptQuarantineThresholdMessages(t *testing.T) {
 	}
 }
 
+func TestSmokeScriptCoveredForgedMessage(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "covered-forged.eml")
+	script := filepath.Join("..", "..", "docs", "smoke-signed-mail.sh")
+	cmd := exec.Command("bash", script)
+	cmd.Env = append(os.Environ(),
+		"SMOKE_SIGNED_MAIL_TEST=covered-forged-message",
+		"SMOKE_SIGNED_MAIL_TEST_OUT="+outPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate covered forged-header message: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "X-Smoke-Test: 1") {
+		t.Fatal("generated covered message is missing X-Smoke-Test: 1")
+	}
+	if !strings.Contains(string(raw), "X-MIMEFence-Status: clean\r\n") {
+		t.Fatal("generated covered message is missing the forged X-MIMEFence-Status header before the body")
+	}
+	if _, err := message.Parse(raw); err != nil {
+		t.Fatalf("parse covered message: %v", err)
+	}
+}
+
+func runSmokeDKIMCovers(t *testing.T, body, header string) int {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "message.eml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join("..", "..", "docs", "smoke-signed-mail.sh")
+	cmd := exec.Command("bash", script)
+	cmd.Env = append(os.Environ(),
+		"SMOKE_SIGNED_MAIL_TEST=dkim-covers",
+		"SMOKE_SIGNED_MAIL_TEST_FILE="+path,
+		"SMOKE_SIGNED_MAIL_TEST_HEADER="+header,
+	)
+	err := cmd.Run()
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	t.Fatalf("run smoke script: %v", err)
+	return 0
+}
+
+func TestSmokeScriptDKIMCoverageCheck(t *testing.T) {
+	covered := "DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=dkim;\n\th=from:to:subject:X-MIMEFence-Status; bh=abc; b=def\nFrom: a@example.com\nSubject: test\n\nbody\n"
+	uncovered := "DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=dkim;\n\th=from:to:subject; bh=abc; b=def\nFrom: a@example.com\nSubject: test\n\nbody\n"
+	if code := runSmokeDKIMCovers(t, covered, "X-MIMEFence-Status"); code != 0 {
+		t.Fatalf("covered h= tag: exit = %d, want 0", code)
+	}
+	if code := runSmokeDKIMCovers(t, uncovered, "X-MIMEFence-Status"); code != 1 {
+		t.Fatalf("uncovered h= tag: exit = %d, want 1", code)
+	}
+}
+
 func runSmokeWaitMessage(t *testing.T, newDir, subject, moveTo, timeout string) (string, int) {
 	t.Helper()
 	script := filepath.Join("..", "..", "docs", "smoke-signed-mail.sh")
