@@ -547,6 +547,7 @@ The inspection core must be callable without Postfix or an MTA.
 ## Documentation
 
 - [Install and run the Milter](docs/milter.md)
+- [Milter message flow and decisions](docs/milter.md#flow)
 - [Scan options and the optional classifier](docs/scan.md)
 - [Move from shadow to enforce](docs/report.md)
 - [All features and design principles](docs/features.md)
