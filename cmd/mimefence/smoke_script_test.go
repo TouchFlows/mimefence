@@ -163,6 +163,66 @@ func TestSmokeScriptQuarantineThresholdMessages(t *testing.T) {
 	}
 }
 
+func runSmokeWaitMessage(t *testing.T, newDir, subject, moveTo, timeout string) (string, int) {
+	t.Helper()
+	script := filepath.Join("..", "..", "docs", "smoke-signed-mail.sh")
+	cmd := exec.Command("bash", script)
+	cmd.Env = append(os.Environ(),
+		"SMOKE_SIGNED_MAIL_TEST=wait-message",
+		"SMOKE_SIGNED_MAIL_TEST_DIR="+newDir,
+		"SMOKE_SIGNED_MAIL_TEST_SUBJECT="+subject,
+		"SMOKE_SIGNED_MAIL_TEST_TIMEOUT="+timeout,
+	)
+	if moveTo != "" {
+		cmd.Env = append(cmd.Env, "SMOKE_SIGNED_MAIL_TEST_MOVE_TO="+moveTo)
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return string(out), 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return string(out), exitErr.ExitCode()
+	}
+	t.Fatalf("run smoke script: %v", err)
+	return "", 0
+}
+
+func TestSmokeScriptWaitForMessageRefindsMovedFile(t *testing.T) {
+	maildir := t.TempDir()
+	newDir := filepath.Join(maildir, "new")
+	curDir := filepath.Join(maildir, "cur")
+	if err := os.MkdirAll(newDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(curDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const subject = "MIMEFence wait test"
+	if err := os.WriteFile(filepath.Join(newDir, "msg"), []byte("Subject: "+subject+"\n\nbody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(curDir, "msg")
+	out, code := runSmokeWaitMessage(t, newDir, subject, moved, "5")
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, out)
+	}
+	if !strings.Contains(out, moved) {
+		t.Fatalf("output = %s, want moved path %s", out, moved)
+	}
+}
+
+func TestSmokeScriptWaitForMessageFailsWhenMissing(t *testing.T) {
+	newDir := filepath.Join(t.TempDir(), "new")
+	if err := os.MkdirAll(newDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runSmokeWaitMessage(t, newDir, "MIMEFence wait test", "", "0")
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1, output = %s", code, out)
+	}
+}
+
 func TestSmokeScriptLocalhostOpenDKIMFailureStillFails(t *testing.T) {
 	logBody := "2026-12-30T22:58:32+00:00 ns3086 postfix/smtpd[1676685]: 87EA8C0647DD: client=localhost[127.0.0.1]\n" +
 		"2026-12-30T22:58:32+00:00 ns3086 opendkim[3418678]: 87EA8C0647DD: bad signature\n"
