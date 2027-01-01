@@ -23,7 +23,7 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
   obfuscation such as bidirectional overrides, invisible tags and zero-width
   characters. Zero-width non-joiner (ZWNJ) between Persian letters is allowed.
 - Suppresses quoted or discussed instruction text to avoid false positives.
-- Ships benign/attack and adversarial corpora with metrics tests (93 cases,
+- Ships benign/attack and adversarial corpora with metrics tests (100 cases,
   0 false positives and 0 false negatives).
 - Reads text from zip, docx, xlsx, pptx and PDF attachments with bounded
   unpacking and stream limits.
@@ -547,6 +547,7 @@ The inspection core must be callable without Postfix or an MTA.
 ## Documentation
 
 - [Install and run the Milter](docs/milter.md)
+- [User guide: headers, flagged mail and logs](docs/user-guide.md)
 - [Milter message flow and decisions](docs/milter.md#flow)
 - [Scan options and the optional classifier](docs/scan.md)
 - [Move from shadow to enforce](docs/report.md)
