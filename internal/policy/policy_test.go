@@ -259,6 +259,12 @@ func TestResolveRecipientPolicy(t *testing.T) {
 	}{
 		{"no rules", []string{"user@example.com"}, nil, ModeShadow, "medium", nil, ModeShadow, "medium", nil},
 		{"override", []string{"user@example.com"}, rules, ModeShadow, "medium", []string{"PI-002"}, ModeEnforce, "high", []string{"PI-001"}},
+		{"shadow rule overrides quarantine default", []string{"smoke@example.com"}, []RecipientRule{
+			{Pattern: "smoke@example.com", Mode: ModeShadow},
+		}, ModeQuarantine, "high", nil, ModeShadow, "high", nil},
+		{"quarantine default applies to unmatched recipients", []string{"smoke@example.com", "other@example.com"}, []RecipientRule{
+			{Pattern: "smoke@example.com", Mode: ModeShadow},
+		}, ModeQuarantine, "high", nil, ModeQuarantine, "high", nil},
 		{"skip all", []string{"admin@example.com"}, rules, ModeShadow, "medium", nil, "", "medium", nil},
 		{"most restrictive wins", []string{"admin@example.com", "user@example.com"}, rules, ModeShadow, "medium", nil, ModeEnforce, "high", []string{"PI-001"}},
 		{"same mode block rules override", []string{"user@example.com"}, []RecipientRule{

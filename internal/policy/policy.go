@@ -136,9 +136,10 @@ type RecipientResolution struct {
 
 // ResolveRecipientPolicy determines the effective scan mode and block settings
 // for a message given its recipients and ordered per-recipient rules. The first
-// matching rule wins for a single recipient; across recipients the most
-// restrictive mode wins, and its block overrides are used. An empty rule list
-// returns the defaults. If all recipients resolve to skip, Mode is "".
+// matching rule wins for a single recipient; unmatched recipients use the
+// default mode. Across recipients the most restrictive mode wins, and its block
+// overrides are used. An empty rule list returns the defaults. If all
+// recipients resolve to skip, Mode is "".
 func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultMode, defaultMinSeverity string, defaultBlockRules []string) RecipientResolution {
 	result := RecipientResolution{
 		Mode:             defaultMode,
@@ -148,10 +149,11 @@ func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultM
 	if len(rules) == 0 || len(recipients) == 0 {
 		return result
 	}
-	bestRank := ModeRank(result.Mode)
-	bestSeverityRank := severityRank(result.BlockMinSeverity)
+	bestRank := 0
+	bestSeverityRank := 0
 	bestFromRule := false
 	hasScan := false
+	bestSet := false
 	best := result
 	for _, rcpt := range recipients {
 		r := normalizeRecipient(rcpt)
@@ -186,11 +188,14 @@ func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultM
 		hasScan = true
 		modeRank := ModeRank(candidateMode)
 		severityRankValue := severityRank(candidateMin)
-		// A matched rule's block overrides apply even when its mode rank
-		// equals the default mode rank. Across matched rules, the most
-		// restrictive severity wins.
+		// A matched rule's mode overrides a stricter default mode for that
+		// recipient. A matched rule's block overrides apply even when its mode
+		// rank equals another candidate's mode rank. Across candidates, the
+		// most restrictive severity wins.
 		replace := false
 		switch {
+		case !bestSet:
+			replace = true
 		case modeRank > bestRank:
 			replace = true
 		case modeRank == bestRank && candidateFromRule && !bestFromRule:
@@ -207,6 +212,7 @@ func ResolveRecipientPolicy(recipients []string, rules []RecipientRule, defaultM
 			bestRank = modeRank
 			bestSeverityRank = severityRankValue
 			bestFromRule = candidateFromRule
+			bestSet = true
 		}
 	}
 	if !hasScan {

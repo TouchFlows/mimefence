@@ -27,5 +27,12 @@ deploy. A pass needs all of these:
    It exits 0 and ends with `PASS: shadow mode smoke check completed`, or
    `PASS with N warning(s): ...` when each warning is explained.
 
+   When production runs in `quarantine` mode, keep `milter.mode` as
+   `quarantine` and run the shadow check through the shadow test recipient
+   `mark.tamis+mimefence-shadow@touchflows.com`. Its
+   `MAILBOX_DIR` is
+   `/mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/.mimefence-shadow/new`.
+   That recipient has a `recipient_policies` rule with mode `shadow`.
+
 Report each command's exit status and output. If any check fails, report the
 failure; do not call the deploy verified.
