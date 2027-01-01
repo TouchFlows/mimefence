@@ -35,6 +35,8 @@ The inspection core must be callable without Postfix or an MTA.
   with `packaging/release/build.sh`, and checks the SBOM and `SHA256SUMS`.
 - `reproducible`: builds the packages twice at different paths and times and
   checks that the two `SHA256SUMS` files match.
+- `signed`: builds the packages, signs `SHA256SUMS` with an ephemeral key and
+  verifies the signature and checksums.
 
 ## Licences and SBOM
 
@@ -73,6 +75,33 @@ packaging/release/reproducible-check.sh v0.1.0
 The script builds once from the tree and once from a copy at another path with
 different file times and time zone. It exits 0 when both builds write the same
 `SHA256SUMS`. CI runs the same check in the `reproducible` job.
+
+## Signed releases
+
+Release artifacts are signed with OpenPGP. `packaging/release/build.sh` writes
+`SHA256SUMS`; `packaging/release/sign-release.sh` signs it and writes
+`SHA256SUMS.asc` (an ASCII-armoured detached signature). The public key is
+published as `KEYS` at the repository root. Its fingerprint is
+`7DDA 4726 E566 D58B AED7  7CB6 5654 8D6C E1F3 E2CC`.
+
+Sign a release locally:
+
+```bash
+packaging/release/build.sh v0.1.0 dist
+MIMEFENCE_GPG_KEY=mark.tamis@touchflows.com packaging/release/sign-release.sh dist
+```
+
+Verify a downloaded release:
+
+```bash
+gpg --import KEYS
+packaging/release/verify-release.sh dist
+```
+
+`verify-release.sh` checks the key fingerprint, the signature and every entry
+in `SHA256SUMS`. The release workflow signs in the `draft-release` job using
+the `MIMEFENCE_GPG_PRIVATE_KEY` and `MIMEFENCE_GPG_KEY` secrets and verifies
+the result before it creates the draft release.
 
 ## Version
 

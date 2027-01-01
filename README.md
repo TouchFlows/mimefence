@@ -279,7 +279,7 @@ Behavior:
 Releases include a `.deb` for `amd64` and `arm64`, built without the ONNX
 classifier, and a CycloneDX 1.5 SBOM named `mimefence_<version>.cdx.json` that
 lists the binary contents, Fortress-XS and ONNX Runtime. Download them with
-`SHA256SUMS`, then:
+`SHA256SUMS` and `SHA256SUMS.asc`, then:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
@@ -288,6 +288,15 @@ sudo runuser -u mimefence -g postfix -- mimefence check --config /etc/mimefence/
 sudo systemctl enable --now mimefence-milter.service
 sudo mimefence health
 ```
+
+Verify the release before installing it:
+
+```bash
+gpg --import KEYS
+packaging/release/verify-release.sh .
+```
+
+The release key fingerprint is `7DDA 4726 E566 D58B AED7  7CB6 5654 8D6C E1F3 E2CC`.
 
 The package does not start the service or change Postfix. To attach the Milter,
 follow the Postfix steps under Install notes. Its config uses shadow mode, turns
@@ -519,6 +528,8 @@ file.
   `packaging/release/build.sh`, and checks the SBOM and `SHA256SUMS`.
 - `reproducible`: builds the packages twice and checks that both builds give
   the same `SHA256SUMS`.
+- `signed`: builds the packages, signs `SHA256SUMS` and checks that the
+  signature and checksums verify.
 
 ## Principles
 
