@@ -5,7 +5,8 @@
 #
 # Needs Go, dpkg-deb and GNU tar. The binaries are built without CGO, so they
 # do not include the optional ONNX classifier. The script checks the licences
-# of the project and its Go modules and writes a CycloneDX SBOM.
+# of the project and its Go modules and writes a CycloneDX SBOM. The same
+# commit, version and toolchain give the same package files.
 set -euo pipefail
 
 tag=${1:?usage: build.sh vX.Y.Z [output-dir]}
@@ -57,7 +58,9 @@ for arch in amd64 arm64; do
     name=mimefence_${version}_linux_${arch}
     dir=$work/$name
     mkdir -p "$dir"
-    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+    # buildvcs=false keeps the binary independent of the git state; the
+    # version, commit and date come from the ldflags above.
+    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -buildvcs=false \
         -ldflags "-s -w -X main.buildVersion=$version -X main.buildCommit=$commit -X main.buildDate=$date" \
         -o "$dir/mimefence" ./cmd/mimefence
 

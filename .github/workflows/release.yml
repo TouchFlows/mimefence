@@ -35,6 +35,8 @@ jobs:
         run: |
           test -s dist/mimefence_0.0.0-test.cdx.json
           (cd dist && sha256sum -c SHA256SUMS)
+      - name: Check reproducible builds
+        run: packaging/release/reproducible-check.sh v0.0.0-test
       - name: Install the package
         run: |
           echo "postfix postfix/main_mailer_type select No configuration" | sudo debconf-set-selections

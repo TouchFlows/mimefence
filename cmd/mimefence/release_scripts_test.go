@@ -72,6 +72,16 @@ func TestLicenceCheckIDs(t *testing.T) {
 	}
 }
 
+func TestBuildIsReproducible(t *testing.T) {
+	out, code := runReleaseScript(t, nil, "reproducible-check.sh", "v0.0.0-test")
+	if code != 0 {
+		t.Fatalf("reproducible-check.sh exit = %d, output = %s", code, out)
+	}
+	if !strings.Contains(out, "OK:") {
+		t.Fatalf("reproducible-check.sh output = %s, want OK", out)
+	}
+}
+
 func TestSBOMListsExternalComponents(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "mimefence.cdx.json")
 	env := []string{"SOURCE_DATE_EPOCH=1700000000"}

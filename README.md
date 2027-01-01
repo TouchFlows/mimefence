@@ -517,6 +517,8 @@ file.
 - `licences`: checks the project, the Go standard library and every Go module
   in the binary against the allowed licence list, builds the packages with
   `packaging/release/build.sh`, and checks the SBOM and `SHA256SUMS`.
+- `reproducible`: builds the packages twice and checks that both builds give
+  the same `SHA256SUMS`.
 
 ## Principles
 
