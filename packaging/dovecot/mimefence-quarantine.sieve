@@ -3,6 +3,8 @@
 # Moves external mail tagged by MIMEFence quarantine mode to the Quarantine
 # folder. Use it only while the Milter runs in quarantine mode.
 #
+# Install steps, the SOGo filter order and rollback are in docs/sogo.md.
+#
 # Install on the Dovecot LDA host (ns3086):
 #   1. Merge this rule into the global before-script
 #      /var/vmail/sieve/dovecot.sieve (sieve_before in the Dovecot config),
@@ -12,6 +14,10 @@
 #   4. Send a test message through port 25 and check that it lands in the
 #      Quarantine mailbox. The mailbox is created on first use (:create).
 #   5. Check /var/log/dovecot-sieve.log for Sieve errors.
+#
+# SOGo filter order: the global before-script (sieve_before) runs before the
+# SOGo user script. This rule uses fileinto and stop, so quarantined mail
+# leaves the inbox path and a later SOGo user filter cannot move it back.
 #
 # The rule matches only the trusted result headers from the MIMEFence header
 # contract. All four must match: Version 1, Mode quarantine, Status suspicious

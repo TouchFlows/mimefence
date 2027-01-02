@@ -4,7 +4,9 @@
 #   packaging/release/build.sh v0.1.0 [output-dir]
 #
 # Needs Go, dpkg-deb and GNU tar. The binaries are built without CGO, so they
-# do not include the optional ONNX classifier.
+# do not include the optional ONNX classifier. The script checks the licences
+# of the project and its Go modules and writes a CycloneDX SBOM. The same
+# commit, version and toolchain give the same package files.
 set -euo pipefail
 
 tag=${1:?usage: build.sh vX.Y.Z [output-dir]}
@@ -35,16 +37,20 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 umask 022
 
+packaging/release/licence-check.sh
+sbom=mimefence_${version}.cdx.json
+packaging/release/sbom.sh "$version" "$work/$sbom"
+
 # The binary contains the Go runtime and golang.org/x/text, whose licences
 # require their notices to travel with it.
 {
     echo "MIMEFence is licensed under Apache-2.0. The binary also contains:"
     printf '\n== The Go standard library and runtime ==\n\n'
     cat "$(go env GOROOT)/LICENSE"
-    go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{if .Replace}}{{.Replace.Dir}}{{else}}{{.Dir}}{{end}}{{end}}{{end}}' ./cmd/mimefence |
-        sort -u | while read -r mod ver moddir; do
+    packaging/release/licence-check.sh --modules |
+        while IFS=$'\t' read -r mod ver licfile _; do
             printf '\n== %s %s ==\n\n' "$mod" "$ver"
-            cat "$moddir/LICENSE"
+            cat "$licfile"
         done
 } > "$work/THIRD_PARTY_LICENSES"
 
@@ -52,15 +58,18 @@ for arch in amd64 arm64; do
     name=mimefence_${version}_linux_${arch}
     dir=$work/$name
     mkdir -p "$dir"
-    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+    # buildvcs=false keeps the binary independent of the git state; the
+    # version, commit and date come from the ldflags above.
+    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -buildvcs=false \
         -ldflags "-s -w -X main.buildVersion=$version -X main.buildCommit=$commit -X main.buildDate=$date" \
         -o "$dir/mimefence" ./cmd/mimefence
 
     # Archive: binary, config, docs and the packaging files for a manual install.
-    cp LICENSE README.md SECURITY.md "$work/THIRD_PARTY_LICENSES" "$dir/"
+    cp LICENSE README.md SECURITY.md "$work/THIRD_PARTY_LICENSES" "$work/$sbom" "$dir/"
     mkdir -p "$dir/configs" "$dir/docs" "$dir/packaging"
     cp packaging/release/mimefence.json "$dir/configs/"
-    cp docs/milter.md docs/scan.md docs/report.md docs/features.md docs/user-guide.md "$dir/docs/"
+    cp docs/milter.md docs/scan.md docs/report.md docs/features.md docs/user-guide.md \
+        docs/architecture.md docs/threat-model.md docs/model-provenance.md docs/benchmark-method.md "$dir/docs/"
     cp -r packaging/systemd packaging/logrotate packaging/postfix packaging/dovecot packaging/grafana packaging/prometheus "$dir/packaging/"
     find "$dir" -name .gitkeep -delete
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
@@ -79,7 +88,9 @@ for arch in amd64 arm64; do
         > "$deb/usr/lib/systemd/system/mimefence-milter.service"
     install -d "$doc"
     cat LICENSE "$work/THIRD_PARTY_LICENSES" > "$doc/copyright"
-    install -m 0644 README.md docs/milter.md docs/scan.md docs/report.md docs/features.md docs/user-guide.md "$doc/"
+    install -m 0644 README.md docs/milter.md docs/scan.md docs/report.md docs/features.md docs/user-guide.md \
+        docs/architecture.md docs/threat-model.md docs/model-provenance.md docs/benchmark-method.md "$doc/"
+    install -m 0644 "$work/$sbom" "$doc/"
     install -D -m 0644 packaging/postfix/mimefence.cf "$doc/examples/mimefence.cf"
     install -D -m 0644 packaging/dovecot/mimefence-quarantine.sieve "$doc/examples/mimefence-quarantine.sieve"
     install -d "$deb/DEBIAN"
@@ -113,5 +124,6 @@ for f in "$out"/*~*; do
     mv "$f" "${f//\~/-}"
 done
 
-(cd "$out" && sha256sum -- *.tar.gz *.deb > SHA256SUMS)
+cp "$work/$sbom" "$out/$sbom"
+(cd "$out" && sha256sum -- *.tar.gz *.deb *.cdx.json > SHA256SUMS)
 ls -l "$out"

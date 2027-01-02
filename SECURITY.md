@@ -26,6 +26,13 @@ addresses and credentials first. You can write in English or French.
 
 There is no paid bounty programme.
 
+## Release signing
+
+Release archives and Debian packages are signed with OpenPGP. The public key is
+in `KEYS` at the repository root. Its fingerprint is
+`7DDA 4726 E566 D58B AED7  7CB6 5654 8D6C E1F3 E2CC`. Verify a downloaded
+release with `packaging/release/verify-release.sh`.
+
 ## Supported versions
 
 Security fixes go to the `main` branch. Please check that the problem is still

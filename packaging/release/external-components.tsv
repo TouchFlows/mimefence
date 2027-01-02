@@ -1,0 +1,5 @@
+# External components used by MIMEFence but not bundled in the release packages.
+# Columns are tab-separated: type, name, version, SPDX licence id, purl (may be empty).
+# licence-check.sh checks the licence ids; sbom.sh adds these to the SBOM.
+machine-learning-model	Fortress-XS	1	Apache-2.0	
+library	onnxruntime	1.30.0	MIT	pkg:github/microsoft/onnxruntime@v1.30.0

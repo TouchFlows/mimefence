@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -113,6 +114,121 @@ func TestShadowHeadersCleanAndUnavailable(t *testing.T) {
 				t.Fatalf("status %q reported as %q, want unavailable", status, h.Value)
 			}
 		}
+	}
+}
+
+func TestHeaderContract(t *testing.T) {
+	clean := verdict.New(nil)
+	suspicious := verdict.New([]verdict.Finding{
+		{RuleID: "PI-001", Severity: verdict.SeverityHigh},
+		{RuleID: "CLF-001", Severity: verdict.SeverityMedium},
+	})
+	belowThreshold := verdict.New([]verdict.Finding{
+		{RuleID: "UNI-ZW", Severity: verdict.SeverityMedium},
+	})
+	unavailable := verdict.Unavailable()
+	tests := []struct {
+		name     string
+		mode     string
+		v        verdict.Verdict
+		decision string
+		want     []Header
+	}{
+		{
+			name:     "shadow clean",
+			mode:     ModeShadow,
+			v:        clean,
+			decision: DecisionFor(ModeShadow, clean, false),
+			want: []Header{
+				{HeaderVersionName, "1"},
+				{HeaderModeName, ModeShadow},
+				{HeaderStatusName, "clean"},
+				{HeaderDecisionName, DecisionContinue},
+				{HeaderFindingsName, "0"},
+			},
+		},
+		{
+			name:     "shadow suspicious with findings",
+			mode:     ModeShadow,
+			v:        suspicious,
+			decision: DecisionFor(ModeShadow, suspicious, true),
+			want: []Header{
+				{HeaderVersionName, "1"},
+				{HeaderModeName, ModeShadow},
+				{HeaderStatusName, "suspicious"},
+				{HeaderDecisionName, DecisionContinue},
+				{HeaderFindingsName, "2"},
+				{HeaderRulesName, "PI-001,CLF-001"},
+			},
+		},
+		{
+			name:     "quarantine continue",
+			mode:     ModeQuarantine,
+			v:        belowThreshold,
+			decision: DecisionFor(ModeQuarantine, belowThreshold, false),
+			want: []Header{
+				{HeaderVersionName, "1"},
+				{HeaderModeName, ModeQuarantine},
+				{HeaderStatusName, "suspicious"},
+				{HeaderDecisionName, DecisionContinue},
+				{HeaderFindingsName, "1"},
+				{HeaderRulesName, "UNI-ZW"},
+			},
+		},
+		{
+			name:     "quarantine suspicious with decision quarantine",
+			mode:     ModeQuarantine,
+			v:        suspicious,
+			decision: DecisionFor(ModeQuarantine, suspicious, true),
+			want: []Header{
+				{HeaderVersionName, "1"},
+				{HeaderModeName, ModeQuarantine},
+				{HeaderStatusName, "suspicious"},
+				{HeaderDecisionName, DecisionQuarantine},
+				{HeaderFindingsName, "2"},
+				{HeaderRulesName, "PI-001,CLF-001"},
+			},
+		},
+		{
+			name:     "enforce suspicious below threshold",
+			mode:     ModeEnforce,
+			v:        belowThreshold,
+			decision: DecisionFor(ModeEnforce, belowThreshold, false),
+			want: []Header{
+				{HeaderVersionName, "1"},
+				{HeaderModeName, ModeEnforce},
+				{HeaderStatusName, "suspicious"},
+				{HeaderDecisionName, DecisionContinue},
+				{HeaderFindingsName, "1"},
+				{HeaderRulesName, "UNI-ZW"},
+			},
+		},
+		{
+			name:     "unavailable",
+			mode:     ModeShadow,
+			v:        unavailable,
+			decision: DecisionFor(ModeShadow, unavailable, false),
+			want: []Header{
+				{HeaderVersionName, "1"},
+				{HeaderModeName, ModeShadow},
+				{HeaderStatusName, "unavailable"},
+				{HeaderDecisionName, DecisionContinue},
+				{HeaderFindingsName, "0"},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := HeadersForMode(tc.mode, tc.v, tc.decision)
+			if len(got) != len(tc.want) {
+				t.Fatalf("headers = %+v, want %+v", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("header %d = %+v, want %+v (all: %+v)", i, got[i], tc.want[i], got)
+				}
+			}
+		})
 	}
 }
 
@@ -331,6 +447,49 @@ func TestValidUnavailableAction(t *testing.T) {
 	for _, action := range []string{"defer", "reject", "CONTINUE"} {
 		if ValidUnavailableAction(action) {
 			t.Fatalf("ValidUnavailableAction(%q) = true, want false", action)
+		}
+	}
+}
+
+func TestHeaderContractComplete(t *testing.T) {
+	// Lock the full header list for every mode and verdict. A change to
+	// the contract must bump SchemaVersion and update this test.
+	modeList := []string{ModeShadow, ModeEnforce, ModeQuarantine}
+	verdictList := []verdict.Verdict{
+		verdict.New(nil),
+		verdict.New([]verdict.Finding{
+			{RuleID: "PI-001", Severity: verdict.SeverityHigh},
+			{RuleID: "CLF-001", Severity: verdict.SeverityMedium},
+		}),
+		verdict.Unavailable(),
+	}
+
+	for _, mode := range modeList {
+		for _, v := range verdictList {
+			for _, thresholdBlock := range []bool{false, true} {
+				decision := DecisionFor(mode, v, thresholdBlock)
+				got := HeadersForMode(mode, v, decision)
+
+				expected := []Header{
+					{Name: HeaderVersionName, Value: SchemaVersion},
+					{Name: HeaderModeName, Value: mode},
+					{Name: HeaderStatusName, Value: string(v.Status)},
+					{Name: HeaderDecisionName, Value: decision},
+					{Name: HeaderFindingsName, Value: strconv.Itoa(len(v.Findings))},
+				}
+				if rules := RuleList(v.Findings); rules != "" {
+					expected = append(expected, Header{Name: HeaderRulesName, Value: rules})
+				}
+
+				if len(got) != len(expected) {
+					t.Fatalf("%s/%v (blocked=%v): %d headers, want %d", mode, v.Status, thresholdBlock, len(got), len(expected))
+				}
+				for i := range got {
+					if got[i] != expected[i] {
+						t.Fatalf("%s/%v (blocked=%v) header %d = %+v, want %+v", mode, v.Status, thresholdBlock, i, got[i], expected[i])
+					}
+				}
+			}
 		}
 	}
 }

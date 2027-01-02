@@ -77,6 +77,39 @@ If a message is `suspicious`, or sits in the `Quarantine` folder:
 `unavailable` means the scan failed, so the message was not checked. Treat
 the mail with normal care; it does not mean the message is dangerous.
 
+## Where to see the headers in your mail client
+
+SOGo, Thunderbird and Outlook all read the same mailbox. The folders are the
+same in each client, so the `Quarantine` folder is the same folder everywhere.
+The menu names below can differ a little by client version.
+
+SOGo does not show a warning banner in the normal message view. To read the
+headers in SOGo 5.12:
+
+1. Open the message.
+2. Open the message menu and click **View Message Source**.
+3. Find the lines that start with `X-MIMEFence-`.
+
+To read the headers in Thunderbird 153:
+
+1. Open the message.
+2. Click **More** in the message header (tooltip **More actions**), then click
+   **View Source**.
+3. To show the headers in the message pane, click **More**, then **Customize…**,
+   tick **Show all headers**, and click **Done**.
+
+To read the headers in Outlook:
+
+1. Open the message.
+2. In Outlook desktop, click **File**, then **Properties**, and read the
+   **Internet headers** box.
+3. In Outlook on the web, open the message menu and click **View message
+   details**.
+
+In all three clients, the header lines use the same names and values as in
+[What the headers mean](#what-the-headers-mean). A `suspicious` result is a
+warning, not proof of an attack. `unavailable` means the mail was not checked.
+
 ## Quarantine folder and Sieve rule
 
 Quarantine mode keeps delivery and adds `X-MIMEFence-Decision: quarantine`
@@ -93,7 +126,8 @@ never discards mail, and MIMEFence never changes the message body or
 attachments.
 
 If `Quarantine` is missing, the Sieve rule is not installed, or mail has no
-MIMEFence headers, the message stays in the inbox.
+MIMEFence headers, the message stays in the inbox. Install steps for the mail
+host are in [SOGo and the Sieve quarantine rule](sogo.md).
 
 ## What is logged
 

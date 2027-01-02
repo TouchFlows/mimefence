@@ -14,7 +14,9 @@ deploy. A pass needs all of these:
 
 1. `mimefence version` exits 0 and shows the deployed version or merge commit.
 2. `systemctl is-active mimefence-milter.service` prints `active`.
-3. `mimefence health` exits 0.
+3. `mimefence health` exits 0. The socket is mode 0660 owned by
+   `mimefence:postfix`, so run this as root or as a user in the `postfix`
+   group.
 4. The signed-mail smoke test passes in shadow mode:
 
    ```bash

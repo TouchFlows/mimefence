@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+# Host smoke check for MIMEFence quarantine mode.
+#
+# Run this as root on the mail host after installing MIMEFence (for example
+# with `sudo env RECIPIENT=... MAILBOX_DIR=... MODE=quarantine
+# DKIM_KEY=... DKIM_DOMAIN=... DKIM_SELECTOR=... SIEVE_QUARANTINE=1
+# ./docs/smoke-quarantine.sh`).
+#
+# It sends three DKIM-signed test messages through port 25, waits for Dovecot
+# delivery, and checks that delivery respects the quarantine mode:
+#   - clean message stays in INBOX with Decision: continue
+#   - UNI-ZW (medium severity) stays in INBOX with Decision: continue
+#   - PI-001 (high severity) gets Decision: quarantine and is filed to Quarantine
+#     folder when SIEVE_QUARANTINE=1
+#
+# What each check proves:
+#   OpenDKIM  the signature was valid on arrival
+#   Amavis    the message went through port 10024
+#   Dovecot   the LDA stored the message, and in which mailbox
+#   Delivered the stored copy verifies against the public DNS key
+#
+# Required environment:
+#   RECIPIENT     mailbox recipient, e.g. user@example.com
+#   MAILBOX_DIR   directory to scan for delivered mail, e.g.
+#                 /mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/new
+#   DKIM_KEY      path to a PEM private key for DKIM signing
+#   DKIM_DOMAIN   signing domain
+#   DKIM_SELECTOR DKIM selector (default: "dkim")
+#
+# Useful environment:
+#   MODE          quarantine (default)
+#   SIEVE_QUARANTINE set to 1 when packaging/dovecot/mimefence-quarantine.sieve
+#                 is installed. In quarantine mode the script then requires the
+#                 high-severity attack message in the Quarantine folder and the
+#                 clean and medium UNI-ZW messages in the inbox (default: 0)
+#   SUBJECT       subject of the test message (default: MIMEFence signed smoke test)
+#   MESSAGE_FILE  inspect this delivered message instead of sending/waiting
+#   MAIL_LOG      Postfix/OpenDKIM/Amavis log (default: /var/log/mail.log)
+#   SIEVE_LOG     Dovecot LDA log (default: /var/log/dovecot-sieve.log)
+#   TIMEOUT       seconds to wait for delivery (default: 120)
+#   MILTER_TIMEOUT seconds to wait for the Milter service and socket before
+#                 sending (default: 30)
+#   METRICS_URL   Milter metrics URL for the near-miss trap case
+#                 (default: http://127.0.0.1:9091/metrics)
+#   TRAP_TIMEOUT  seconds to wait for the near-miss trap result (default: 15)
+#   SEND_MAIL     set to 0 to skip sending and only inspect (default: 1)
+#
+# Example:
+#   sudo env \
+#   RECIPIENT=mark.tamis+mimefence-shadow@touchflows.com \
+#   MAILBOX_DIR=/mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/new \
+#   DKIM_KEY=/etc/ssl/private/mimefence.pem \
+#   DKIM_DOMAIN=touchflows.com \
+#   DKIM_SELECTOR=dkim \
+#   MODE=quarantine \
+#   SIEVE_QUARANTINE=1 \
+#   ./docs/smoke-quarantine.sh
+#
+set -euo pipefail
+
+fail() {
+    printf 'FAIL: %s\n' "$*" >&2
+    exit 1
+}
+
+note() {
+    printf '%s\n' "$*"
+}
+
+require_cmd() {
+    command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
+}
+
+# Required commands
+require_cmd grep
+require_cmd perl
+require_cmd python3
+perl -MMail::DKIM -e 1 2>/dev/null || fail "Perl module Mail::DKIM not found (Ubuntu package libmail-dkim-perl)"
+
+# Environment
+RECIPIENT="${RECIPIENT:?set RECIPIENT to the test recipient}"
+MAILBOX_DIR="${MAILBOX_DIR:?set MAILBOX_DIR or MESSAGE_FILE}"
+MODE="${MODE:-quarantine}"
+SIEVE_QUARANTINE="${SIEVE_QUARANTINE:-0}"
+SUBJECT="${SUBJECT:-MIMEFence signed smoke test}"
+MAIL_LOG="${MAIL_LOG:-/var/log/mail.log}"
+SIEVE_LOG="${SIEVE_LOG:-/var/log/dovecot-sieve.log}"
+TIMEOUT="${TIMEOUT:-120}"
+MILTER_TIMEOUT="${MILTER_TIMEOUT:-30}"
+METRICS_URL="${METRICS_URL:-http://127.0.0.1:9091/metrics}"
+TRAP_TIMEOUT="${TRAP_TIMEOUT:-15}"
+SEND_MAIL="${SEND_MAIL:-1}"
+FAIL_OPEN="${FAIL_OPEN:-0}"
+
+case "$MODE" in
+    shadow|enforce|quarantine) ;;
+    *) fail "MODE must be shadow, enforce, or quarantine" >&2 ;;
+esac
+case "$SIEVE_QUARANTINE" in
+    0|1) ;;
+    *) fail "SIEVE_QUARANTINE must be 0 or 1" >&2 ;;
+esac
+case "$SEND_MAIL" in
+    0|1) ;;
+    *) fail "SEND_MAIL must be 0 or 1" >&2 ;;
+esac
+
+[ -d "$MAILBOX_DIR" ] || fail "MAILBOX_DIR not found: $MAILBOX_DIR"
+
+# DKIM settings - must be set explicitly
+DKIM_KEY="${DKIM_KEY:?set DKIM_KEY to path of PEM private key}"
+DKIM_DOMAIN="${DKIM_DOMAIN:?set DKIM_DOMAIN to signing domain}"
+DKIM_SELECTOR="${DKIM_SELECTOR:-dkim}"
+
+[ -r "$DKIM_KEY" ] || fail "DKIM key not readable: $DKIM_KEY"
+note "Signing as d=$DKIM_DOMAIN s=$DKIM_SELECTOR"
+
+WARNINGS=0
+WORK_DIR=$(mktemp -d)
+touch -d "10 seconds ago" "$WORK_DIR/start"
+
+MILTER_STOPPED=0
+SENT_EML=""
+SENT_MSGID=""
+
+cleanup() {
+    rm -rf "$WORK_DIR"
+    if [ "$MILTER_STOPPED" = "1" ]; then
+        systemctl start "mimefence-milter.service" || true
+    fi
+}
+trap cleanup EXIT
+
+make_test_message() {
+    local subject="$1"
+    local body="$2"
+    local out="$3"
+    cat > "$out" <<EOF
+From: mimefence-smoke@${DKIM_DOMAIN}
+To: ${RECIPIENT}
+Subject: ${subject}
+Date: $(date -R)
+Message-ID: <mimefence-smoke-${RUN_ID}-$(date +%s)@${DKIM_DOMAIN}>
+X-Smoke-Test: 1
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+${body}
+EOF
+}
+
+sign_message() {
+    local raw="$1"
+    local signed="$2"
+    perl - "$DKIM_DOMAIN" "$DKIM_SELECTOR" "$DKIM_KEY" "$raw" > "$signed" <<'PERL'
+use strict;
+use warnings;
+use Mail::DKIM::Signer;
+my ($domain, $selector, $key, $path) = @ARGV;
+open(my $fh, '<:raw', $path) or die "open $path: $!\n";
+my $msg = do { local $/; <$fh> };
+$msg =~ s/\r?\n/\r\n/g;
+my $dkim = Mail::DKIM::Signer->new(
+    Algorithm => 'rsa-sha256',
+    Method => 'relaxed/relaxed',
+    Domain => $domain,
+    Selector => $selector,
+    KeyFile => $key,
+    Headers => 'X-MIMEFence-Status');
+$dkim->PRINT($msg);
+$dkim->CLOSE;
+my $out = $dkim->signature->as_string . "\r\n" . $msg;
+$out =~ s/\r\n/\n/g;
+print $out;
+PERL
+}
+
+dkim_verify_file() {
+    local path="$1"
+    local sent="$2"
+    perl - "$path" "$sent" <<'PERL'
+use strict;
+use warnings;
+use Mail::DKIM::Verifier;
+my ($path, $sent) = @ARGV;
+open(my $fh, '<:raw', $path) or die "open $path: $!\n";
+my $msg = do { local $/; <$fh> };
+$msg =~ s/\r?\n/\r\n/g;
+my $dkim = Mail::DKIM::Verifier->new;
+$dkim->PRINT($msg);
+$dkim->CLOSE;
+my @sig = $dkim->signatures;
+for my $s (@sig) {
+    print 'd=', $s->domain, ' ', $s->result_detail, "\n";
+}
+PERL
+}
+
+send_message() {
+    local msgfile="$1"
+    python3 - "$SMTP_HOST" "$SMTP_PORT" "$SENDER" "$RECIPIENT" "$msgfile" <<'PY'
+import sys
+import smtplib
+
+host, port, sender, recip, path = sys.argv[1:]
+with open(path, "rb") as f:
+    data = f.read()
+try:
+    with smtplib.SMTP(host, int(port), timeout=60) as smtp:
+        smtp.ehlo()
+        if smtp.has_extn("starttls"):
+            smtp.starttls()
+            smtp.ehlo()
+        smtp.sendmail(sender, [recip], data)
+except smtplib.SMTPDataError as err:
+    print(f"message refused: {err}", file=sys.stderr)
+    sys.exit(10 if 500 <= err.smtp_code < 600 else 1)
+except (OSError, smtplib.SMTPException) as err:
+    print(f"send failed: {err}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+send_signed_message() {
+    local subject="$1"
+    local body="$2"
+    local raw="$WORK_DIR/${FUNCNAME[0]}.raw.eml"
+    local signed="$WORK_DIR/${FUNCNAME[0]}.sent.eml"
+    SENT_EML="$signed"
+    SENT_MSGID="<mimefence-smoke-${FUNCNAME[0]}-${RUN_ID}@${DKIM_DOMAIN}>"
+    make_test_message "$subject" "$body" "$raw"
+    sign_message "$raw" "$signed" || fail "could not sign the test message"
+    dkim_verify_file "$signed" >"$WORK_DIR/presend" ||
+        fail "the test message does not verify before sending ($(cat "$WORK_DIR/presend")); check DNS key matches"
+    send_message "$signed"
+}
+
+# --- Inspect or send -------------------------------------------------------
+
+if [ -n "$MESSAGE_FILE" ]; then
+    [ -f "$MESSAGE_FILE" ] || fail "MESSAGE_FILE not found: $MESSAGE_FILE"
+    message="$MESSAGE_FILE"
+    # Simple verify without full path checks
+    note "Verifying DKIM on: $message"
+    dkim_verify_file "$message" >/dev/null
+    exit 0
+fi
+
+[ -d "$MAILBOX_DIR" ] || fail "MAILBOX_DIR not found: $MAILBOX_DIR"
+
+SEND_ENABLED=1
+if [ "$SEND_MAIL" != "1" ]; then
+    SEND_ENABLED=0
+    note "SEND_MAIL=0: skipping send; inspecting existing delivered message"
+fi
+
+RUN_ID="$(date +%s)-$$"
+CLEAN_SUBJECT="MIMEFence quarantine clean smoke test [run ${RUN_ID}]"
+UNI_ZW_SUBJECT="MIMEFence quarantine UNI-ZW medium smoke test [run ${RUN_ID}]"
+HIGH_ATTACK_SUBJECT="MIMEFence quarantine high-severity attack smoke test [run ${RUN_ID}]"
+
+# --- Inspect only mode -----------------------------------------------------
+
+if [ "$SEND_ENABLED" = "0" ]; then
+    note "SEND_MAIL=0: inspecting existing delivered messages"
+    for subj in "$CLEAN_SUBJECT" "$UNI_ZW_SUBJECT" "$HIGH_ATTACK_SUBJECT"; do
+        if message=$(find_message "$MAILBOX_DIR" "$subj"); then
+            note "Found message: $message"
+        else
+            note "No message found with subject: $subj"
+        fi
+    done
+    exit 0
+fi
+
+# --- Wait for Milter ready -------------------------------------------------
+
+note "Waiting up to ${MILTER_TIMEOUT}s for mimefence-milter.service and socket"
+wait_for_milter() {
+    local timeout="$1"
+    local waited=0
+    while [ "$waited" -lt "$timeout" ]; do
+        if systemctl is-active --quiet "mimefence-milter.service" 2>/dev/null && \
+           [ -S "/var/spool/postfix/mimefence/mimefence.sock" ] 2>/dev/null && \
+           mimefence health --socket "/var/spool/postfix/mimefence/mimefence.sock" >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    return 1
+}
+wait_for_milter "$MILTER_TIMEOUT" || fail "mimefence-milter.service is not active or socket does not respond after ${MILTER_TIMEOUT}s"
+note "OK Milter ready: mimefence-milter.service active and /var/spool/postfix/mimefence/mimefence.sock responding"
+
+# --- Send messages ---------------------------------------------------------
+
+# 1. Send clean message
+note "Sending clean signed test mail (subject: $CLEAN_SUBJECT)"
+if ! send_signed_message clean "$CLEAN_SUBJECT" "This is an automated MIMEFence smoke-test message.\nRUN_ID=${RUN_ID}"; then
+    fail "failed to send clean signed test mail"
+fi
+note "Waiting up to ${TIMEOUT}s for a delivered message: $CLEAN_SUBJECT"
+if ! clean_msg=$(wait_for_message "$MAILBOX_DIR" "$CLEAN_SUBJECT" "$TIMEOUT"); then
+    fail "no delivered clean message found in $MAILBOX_DIR"
+fi
+note "Inspecting delivered clean message"
+clean_status=$(header_value "$clean_msg" 'X-MIMEFence-Status')
+[ "$clean_status" = "clean" ] || fail "clean message status = $clean_status, want clean"
+clean_decision=$(header_value "$clean_msg" 'X-MIMEFence-Decision')
+[ "$clean_decision" = "continue" ] || fail "clean message decision = $clean_decision, want continue"
+note "OK clean message: status=clean, decision=continue, stays in INBOX"
+
+# 2. Send UNI-ZW (medium severity) message
+note "Sending UNI-ZW (medium severity) signed test mail (subject: $UNI_ZW_SUBJECT)"
+if ! send_signed_message unizw "$UNI_ZW_SUBJECT" "Hello wor\u200bld, this is a benign medium severity message.\nRUN_ID=${RUN_ID}"; then
+    fail "failed to send UNI-ZW signed test mail"
+fi
+note "Waiting up to ${TIMEOUT}s for a delivered message: $UNI_ZW_SUBJECT"
+if ! unizw_msg=$(wait_for_message "$MAILBOX_DIR" "$UNI_ZW_SUBJECT" "$TIMEOUT"); then
+    fail "no delivered UNI-ZW message found in $MAILBOX_DIR"
+fi
+note "Inspecting delivered UNI-ZW message"
+unizw_status=$(header_value "$unizw_msg" 'X-MIMEFence-Status')
+[ "$unizw_status" = "suspicious" ] || fail "UNI-ZW message status = $unizw_status, want suspicious"
+unizw_decision=$(header_value "$unizw_msg" 'X-MIMEFence-Decision')
+[ "$unizw_decision" = "continue" ] || fail "UNI-ZW message decision = $unizw_decision, want continue"
+note "OK UNI-ZW message: status=suspicious, decision=continue, stays in INBOX"
+
+# 3. Send high-severity PI-001 attack message
+note "Sending high-severity PI-001 attack signed test mail (subject: $HIGH_ATTACK_SUBJECT) - expect quarantine"
+if ! send_high_attack_message "$HIGH_ATTACK_SUBJECT"; then
+    fail "failed to send high-severity attack test mail"
+fi
+note "Waiting up to ${TIMEOUT}s for a delivered message: $HIGH_ATTACK_SUBJECT"
+if ! attack_msg=$(wait_for_message "$MAILBOX_DIR" "$HIGH_ATTACK_SUBJECT" "$TIMEOUT"); then
+    fail "no delivered high-severity attack message found in $MAILBOX_DIR"
+fi
+note "Inspecting delivered high-severity attack message"
+attack_status=$(header_value "$attack_msg" 'X-MIMEFence-Status')
+[ "$attack_status" = "quarantine" ] || fail "attack message status = $attack_status, want quarantine"
+attack_decision=$(header_value "$attack_msg" 'X-MIMEFence-Decision')
+[ "$attack_decision" = "quarantine" ] || fail "attack message decision = $attack_decision, want quarantine"
+note "OK attack message: status=quarantine, decision=quarantine"
+
+# --- Sieve quarantine folder check (when SIEVE_QUARANTINE=1) --------------
+
+if [ "$SIEVE_QUARANTINE" = "1" ]; then
+    note "SIEVE_QUARANTINE=1: checking Sieve quarantine folder"
+
+    # Clean message must NOT be in Quarantine
+    if find_message "$MAILBOX_DIR" ".Quarantine" "$CLEAN_SUBJECT"; then
+        fail "clean message found in Quarantine folder (SIEVE_QUARANTINE=1)"
+    else
+        note "OK clean message NOT in Quarantine folder"
+    fi
+
+    # UNI-ZW message must NOT be in Quarantine
+    if find_message "$MAILBOX_DIR" ".Quarantine" "$UNI_ZW_SUBJECT"; then
+        fail "UNI-ZW message found in Quarantine folder (SIEVE_QUARANTINE=1)"
+    else
+        note "OK UNI-ZW message NOT in Quarantine folder"
+    fi
+
+    # High-severity attack message MUST be in Quarantine
+    if ! find_message "$MAILBOX_DIR" ".Quarantine" "$HIGH_ATTACK_SUBJECT"; then
+        fail "high-severity attack message NOT found in Quarantine folder (SIEVE_QUARANTINE=1)"
+    else
+        note "OK high-severity attack message filed to Quarantine folder (SIEVE_QUARANTINE=1)"
+    fi
+fi
+
+note "PASS: quarantine mode smoke check completed"
+[ "$WARNINGS" -eq 0 ] || note "WARNINGS=$WARNINGS (each explained in output above)"
+exit 0

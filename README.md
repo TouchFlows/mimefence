@@ -57,9 +57,11 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
 
 Core scanner, CLI, optional classifier interface, chunked bounded runner,
 optional ONNX Runtime CGO backend, Milter adapter, audit logging, metrics and
-reporting are done. MIMEFence runs in shadow mode on TouchFlows' own mail
-server. The core builds without CGO. The scanner also reads text from zip,
-docx, xlsx, pptx and PDF attachments with bounded unpacking and stream limits.
+reporting are done. MIMEFence runs in quarantine mode on TouchFlows' own mail
+server (global `milter.mode` is `quarantine`; a dedicated shadow test
+recipient keeps mode `shadow`). The core builds without CGO. The scanner also
+reads text from zip, docx, xlsx, pptx and PDF attachments with bounded
+unpacking and stream limits.
 
 ## Use
 
@@ -277,7 +279,9 @@ Behavior:
 ## Install from the Debian package
 
 Releases include a `.deb` for `amd64` and `arm64`, built without the ONNX
-classifier. Download it with `SHA256SUMS`, then:
+classifier, and a CycloneDX 1.5 SBOM named `mimefence_<version>.cdx.json` that
+lists the binary contents, Fortress-XS and ONNX Runtime. Download them with
+`SHA256SUMS` and `SHA256SUMS.asc`, then:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
@@ -286,6 +290,15 @@ sudo runuser -u mimefence -g postfix -- mimefence check --config /etc/mimefence/
 sudo systemctl enable --now mimefence-milter.service
 sudo mimefence health
 ```
+
+Verify the release before installing it:
+
+```bash
+gpg --import KEYS
+packaging/release/verify-release.sh .
+```
+
+The release key fingerprint is `7DDA 4726 E566 D58B AED7  7CB6 5654 8D6C E1F3 E2CC`.
 
 The package does not start the service or change Postfix. To attach the Milter,
 follow the Postfix steps under Install notes. Its config uses shadow mode, turns
@@ -512,6 +525,13 @@ file.
   Prometheus rule checks.
 - `onnx`: installs ONNX Runtime 1.30.0 and runs the ONNX-tagged tests with the
   race detector, including the real Fortress-XS model test.
+- `licences`: checks the project, the Go standard library and every Go module
+  in the binary against the allowed licence list, builds the packages with
+  `packaging/release/build.sh`, and checks the SBOM and `SHA256SUMS`.
+- `reproducible`: builds the packages twice and checks that both builds give
+  the same `SHA256SUMS`.
+- `signed`: builds the packages, signs `SHA256SUMS` and checks that the
+  signature and checksums verify.
 
 ## Principles
 
@@ -548,6 +568,10 @@ The inspection core must be callable without Postfix or an MTA.
 
 ## Documentation
 
+- [Architecture](docs/architecture.md)
+- [Threat model](docs/threat-model.md)
+- [Model provenance](docs/model-provenance.md)
+- [Benchmark method](docs/benchmark-method.md)
 - [Install and run the Milter](docs/milter.md)
 - [User guide: headers, flagged mail and logs](docs/user-guide.md)
 - [Milter message flow and decisions](docs/milter.md#flow)

@@ -367,6 +367,10 @@ IDs are errors for this command. It prints `OK:` and exits 0 when valid, prints
 each problem to stderr and exits 1 when validation fails, and exits 2 for bad
 flags.
 
+`mimefence health` connects to the Milter socket, which is mode 0660 and owned
+by `mimefence:postfix`. Run it as root or as a user in the `postfix` group;
+otherwise it fails with "permission denied".
+
 ## Sieve rule (quarantine mode)
 
 Quarantine mode keeps delivery and marks suspicious mail that meets the block
@@ -391,5 +395,5 @@ The rule matches only `X-MIMEFence-Decision: quarantine`. Suspicious mail below
 the block threshold has `X-MIMEFence-Decision: continue` and stays in the
 inbox. The rule creates the `Quarantine` mailbox on first use. The headers are
 only present when Postfix grants add-header action and no sender-supplied
-reserved header blocked them. Install steps are in the comments of the packaged
-file.
+reserved header blocked them. Install steps, the SOGo filter order and rollback
+are in [SOGo and the Sieve quarantine rule](sogo.md).
