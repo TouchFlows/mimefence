@@ -206,9 +206,7 @@ mode and result that can add headers: shadow clean, shadow suspicious with
 findings, quarantine continue, quarantine suspicious with decision
 quarantine, enforce suspicious below the threshold, and unavailable. It
 checks the exact names, order, values and version `1`, and checks that
-`X-MIMEFence-Rules` is present only when findings exist. The file now holds
-two tests for this contract: `TestHeaderContract` (the six named cases) and
-`TestHeaderContractComplete` (all mode and verdict combinations).
+`X-MIMEFence-Rules` is present only when findings exist.
 
 Command: `go test ./internal/policy -count=1`
 
