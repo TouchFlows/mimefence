@@ -130,6 +130,32 @@ as part of this check.
 5. Send clean mail. It must stay in `INBOX`.
 6. Remove the test messages and the test SOGo filter when you finish.
 
+## Quarantine smoke check on the host
+
+`docs/smoke-quarantine.sh` sends three DKIM-signed test messages through port
+25 in quarantine mode: clean, UNI-ZW (medium, below the block threshold) and
+PI-001 high-severity attack. It checks the four trusted headers on each stored
+message. With `SIEVE_QUARANTINE=1` it also checks that the clean and UNI-ZW
+messages stay in `INBOX`, and that the high-severity message is in `Quarantine`
+and not in `INBOX`. It removes its test messages when it exits.
+
+Run on `ns3086` on 2 Jan 2027, with `milter.mode` `quarantine` and the global
+Sieve rule installed:
+
+```bash
+sudo env RECIPIENT=mark.tamis@touchflows.com \
+    MAILBOX_DIR=/mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/new \
+    DKIM_KEY=/var/lib/dkim/touchflows.com.pem \
+    DKIM_DOMAIN=touchflows.com \
+    DKIM_SELECTOR=dkim \
+    MODE=quarantine \
+    SIEVE_QUARANTINE=1 \
+    TIMEOUT=120 \
+    bash docs/smoke-quarantine.sh
+```
+
+Result: exit 0, `PASS: quarantine mode smoke check completed`.
+
 ## What to check in the log
 
 `/var/log/dovecot-sieve.log` shows each Sieve run. A pass shows no error line
