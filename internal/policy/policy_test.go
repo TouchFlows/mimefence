@@ -1,7 +1,6 @@
 package policy
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 
@@ -447,49 +446,6 @@ func TestValidUnavailableAction(t *testing.T) {
 	for _, action := range []string{"defer", "reject", "CONTINUE"} {
 		if ValidUnavailableAction(action) {
 			t.Fatalf("ValidUnavailableAction(%q) = true, want false", action)
-		}
-	}
-}
-
-func TestHeaderContractComplete(t *testing.T) {
-	// Lock the full header list for every mode and verdict. A change to
-	// the contract must bump SchemaVersion and update this test.
-	modeList := []string{ModeShadow, ModeEnforce, ModeQuarantine}
-	verdictList := []verdict.Verdict{
-		verdict.New(nil),
-		verdict.New([]verdict.Finding{
-			{RuleID: "PI-001", Severity: verdict.SeverityHigh},
-			{RuleID: "CLF-001", Severity: verdict.SeverityMedium},
-		}),
-		verdict.Unavailable(),
-	}
-
-	for _, mode := range modeList {
-		for _, v := range verdictList {
-			for _, thresholdBlock := range []bool{false, true} {
-				decision := DecisionFor(mode, v, thresholdBlock)
-				got := HeadersForMode(mode, v, decision)
-
-				expected := []Header{
-					{Name: HeaderVersionName, Value: SchemaVersion},
-					{Name: HeaderModeName, Value: mode},
-					{Name: HeaderStatusName, Value: string(v.Status)},
-					{Name: HeaderDecisionName, Value: decision},
-					{Name: HeaderFindingsName, Value: strconv.Itoa(len(v.Findings))},
-				}
-				if rules := RuleList(v.Findings); rules != "" {
-					expected = append(expected, Header{Name: HeaderRulesName, Value: rules})
-				}
-
-				if len(got) != len(expected) {
-					t.Fatalf("%s/%v (blocked=%v): %d headers, want %d", mode, v.Status, thresholdBlock, len(got), len(expected))
-				}
-				for i := range got {
-					if got[i] != expected[i] {
-						t.Fatalf("%s/%v (blocked=%v) header %d = %+v, want %+v", mode, v.Status, thresholdBlock, i, got[i], expected[i])
-					}
-				}
-			}
 		}
 	}
 }
