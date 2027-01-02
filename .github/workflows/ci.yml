@@ -68,17 +68,7 @@ jobs:
               tar -tzf "dist/mimefence_0.0.0-test_linux_${arch}.tar.gz" | grep -qx "mimefence_0.0.0-test_linux_${arch}/mimefence_0.0.0-test.cdx.json"
               dpkg-deb -c "dist/mimefence_0.0.0-test_${arch}.deb" | grep -q "usr/share/doc/mimefence/mimefence_0.0.0-test.cdx.json"
           done
-          python3 - <<'PY'
-          import json
-          bom = json.load(open("dist/mimefence_0.0.0-test.cdx.json"))
-          assert bom["bomFormat"] == "CycloneDX", bom["bomFormat"]
-          assert bom["specVersion"] == "1.5", bom["specVersion"]
-          licences = {c["name"]: c["licenses"][0]["license"]["id"] for c in bom["components"]}
-          assert licences.get("golang.org/x/text") == "BSD-3-Clause", licences
-          assert licences.get("Fortress-XS") == "Apache-2.0", licences
-          assert licences.get("onnxruntime") == "MIT", licences
-          print("SBOM OK:", len(bom["components"]), "components")
-          PY
+          python3 packaging/release/validate-sbom.py dist/mimefence_0.0.0-test.cdx.json
 
   reproducible:
     runs-on: ubuntu-latest
