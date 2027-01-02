@@ -1,6 +1,6 @@
 # Phase 5: SOGo, Thunderbird and Outlook plan
 
-Status: Task 1 result recorded (server-side, SOGo and Thunderbird passed; Outlook not checked). Task 2 notes and Task 3 user guidance are written. Task 4 done: TestHeaderContractComplete added to internal/policy/policy_test.go; go test ./internal/policy passes. Task 5 done: smoke-quarantine.sh created, syntax-verified, and run end-to-end on ns3086 (exit 0, PASS: quarantine mode smoke check completed). This replaces the Roundcube item in
+Status: Task 1 result recorded (server-side, SOGo and Thunderbird passed; Outlook not checked). Task 2 notes and Task 3 user guidance are written. Task 4 done: header contract test added to internal/policy/policy_test.go; go test ./internal/policy passes. Task 5 done: smoke-quarantine.sh created, syntax-verified, and run end-to-end on ns3086 (exit 0, PASS: quarantine mode smoke check completed). This replaces the Roundcube item in
 `docs/phase-0-plan.md` because the organisation uses SOGo, Thunderbird and
 Outlook.
 
@@ -196,6 +196,23 @@ client guidance.
 
 Exit checks: `go test ./internal/policy` passes, and the test fails if a
 header name or value is changed.
+
+### Task 4 result
+
+Date: 2 Jan 2027. Status: done.
+
+Test: `internal/policy/policy_test.go` checks the full header list for each
+mode and result that can add headers: shadow clean, shadow suspicious with
+findings, quarantine continue, quarantine suspicious with decision
+quarantine, enforce suspicious below the threshold, and unavailable. It
+checks the exact names, order, values and version `1`, and checks that
+`X-MIMEFence-Rules` is present only when findings exist. The file now holds
+two tests for this contract: `TestHeaderContract` (the six named cases) and
+`TestHeaderContractComplete` (all mode and verdict combinations).
+
+Command: `go test ./internal/policy -count=1`
+
+Result: exit 0, `ok github.com/TouchFlows/mimefence/internal/policy`.
 
 ### Task 5: Quarantine path smoke check on the host
 
