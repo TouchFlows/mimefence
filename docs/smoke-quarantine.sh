@@ -13,6 +13,12 @@
 #   - PI-001 (high severity) gets Decision: quarantine and is filed to Quarantine
 #     folder when SIEVE_QUARANTINE=1
 #
+# For each stored message it checks the four trusted headers: Version 1,
+# Mode, Status and Decision. With SIEVE_QUARANTINE=1 it also checks the folder:
+# the clean and UNI-ZW messages are in INBOX and not in Quarantine, and the
+# high-severity message is in Quarantine and not in INBOX. When SEND_MAIL=1 it
+# removes its own test messages from the mailbox when it exits.
+#
 # What each check proves:
 #   OpenDKIM  the signature was valid on arrival
 #   Amavis    the message went through port 10024
@@ -44,6 +50,7 @@
 #                 (default: http://127.0.0.1:9091/metrics)
 #   TRAP_TIMEOUT  seconds to wait for the near-miss trap result (default: 15)
 #   SEND_MAIL     set to 0 to skip sending and only inspect (default: 1)
+#   CLEANUP       set to 0 to keep the delivered test messages (default: 1)
 #
 # Example:
 #   sudo env \
@@ -90,7 +97,7 @@ MILTER_TIMEOUT="${MILTER_TIMEOUT:-30}"
 METRICS_URL="${METRICS_URL:-http://127.0.0.1:9091/metrics}"
 TRAP_TIMEOUT="${TRAP_TIMEOUT:-15}"
 SEND_MAIL="${SEND_MAIL:-1}"
-FAIL_OPEN="${FAIL_OPEN:-0}"
+CLEANUP="${CLEANUP:-1}"
 
 SMTP_HOST="${SMTP_HOST:-127.0.0.1}"
 SMTP_PORT="${SMTP_PORT:-25}"
@@ -106,6 +113,10 @@ esac
 case "$SEND_MAIL" in
     0|1) ;;
     *) fail "SEND_MAIL must be 0 or 1" >&2 ;;
+esac
+case "$CLEANUP" in
+    0|1) ;;
+    *) fail "CLEANUP must be 0 or 1" >&2 ;;
 esac
 
 [ -d "$MAILBOX_DIR" ] || fail "MAILBOX_DIR not found: $MAILBOX_DIR"
@@ -128,6 +139,10 @@ SENT_EML=""
 SENT_MSGID=""
 
 cleanup() {
+    if [ "${SEND_ENABLED:-0}" = "1" ] && [ "$CLEANUP" = "1" ] &&
+       declare -F remove_test_messages >/dev/null 2>&1; then
+        remove_test_messages || true
+    fi
     rm -rf "$WORK_DIR"
     if [ "$MILTER_STOPPED" = "1" ]; then
         systemctl start "mimefence-milter.service" || true
@@ -429,6 +444,98 @@ find_in_quarantine() {
     return 1
 }
 
+# Search for a message with the given subject only in the INBOX folder
+find_in_inbox() {
+    local dir="$1"
+    local subject="$2"
+    local root="$dir"
+    case "$dir" in */new|*/cur) root=${dir%/*}; esac
+    local d candidate
+    for d in "$root/new" "$root/cur"; do
+        [ -d "$d" ] || continue
+        for candidate in "$d"/*; do
+            [ -f "$candidate" ] || continue
+            case "$(basename "$candidate")" in dovecot.*|maildirfolder) continue ;; esac
+            if grep -Fq "Subject: $subject" "$candidate" 2>/dev/null; then
+                printf '%s\n' "$candidate"
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+# Remove all delivered messages with the given subject from the mailbox
+remove_messages_with_subject() {
+    local dir="$MAILBOX_DIR"
+    local subject="$1"
+    local root="$dir"
+    case "$dir" in */new|*/cur) root=${dir%/*}; esac
+    local d candidate
+    for d in "$root/new" "$root/cur" "$root/.Junk/new" "$root/.Junk/cur" "$root/.Spam/new" "$root/.Spam/cur" "$root/.Quarantine/new" "$root/.Quarantine/cur"; do
+        [ -d "$d" ] || continue
+        for candidate in "$d"/*; do
+            [ -f "$candidate" ] || continue
+            case "$(basename "$candidate")" in dovecot.*|maildirfolder) continue ;; esac
+            if grep -Fq "Subject: $subject" "$candidate" 2>/dev/null; then
+                rm -f "$candidate" || true
+                note "Removed test message: $candidate"
+            fi
+        done
+    done
+}
+
+remove_test_messages() {
+    local subject
+    for subject in "$CLEAN_SUBJECT" "$UNI_ZW_SUBJECT" "$HIGH_ATTACK_SUBJECT"; do
+        [ -n "$subject" ] || continue
+        remove_messages_with_subject "$subject"
+    done
+}
+
+# Wait for a message with the given subject to appear in the Quarantine folder
+wait_for_quarantine() {
+    local dir="$1"
+    local subject="$2"
+    local timeout="$3"
+    local waited=0
+
+    while [ "$waited" -lt "$timeout" ]; do
+        if message=$(find_in_quarantine "$dir" "$subject"); then
+            sleep 1
+            printf '%s\n' "$message"
+            return 0
+        fi
+        waited=$((waited + 1))
+        sleep 1
+    done
+    return 1
+}
+
+# Check one header value on a stored message
+expect_header() {
+    local file="$1"
+    local name="$2"
+    local want="$3"
+    local label="$4"
+    local got
+    got=$(header_value "$file" "$name")
+    [ "$got" = "$want" ] || fail "$label $name = ${got:-<missing>}, want $want"
+}
+
+# Check the four trusted headers on a stored message
+check_trusted_headers() {
+    local file="$1"
+    local label="$2"
+    local mode="$3"
+    local status="$4"
+    local decision="$5"
+    expect_header "$file" 'X-MIMEFence-Version' '1' "$label"
+    expect_header "$file" 'X-MIMEFence-Mode' "$mode" "$label"
+    expect_header "$file" 'X-MIMEFence-Status' "$status" "$label"
+    expect_header "$file" 'X-MIMEFence-Decision' "$decision" "$label"
+}
+
 # Wait for a message with the given subject to appear in the mailbox directory
 wait_for_message() {
     local dir="$1"
@@ -461,11 +568,9 @@ if ! clean_msg=$(wait_for_message "$MAILBOX_DIR" "$CLEAN_SUBJECT" "$TIMEOUT"); t
     fail "no delivered clean message found in $MAILBOX_DIR"
 fi
 note "Inspecting delivered clean message"
-clean_status=$(header_value "$clean_msg" 'X-MIMEFence-Status')
-[ "$clean_status" = "clean" ] || fail "clean message status = $clean_status, want clean"
-clean_decision=$(header_value "$clean_msg" 'X-MIMEFence-Decision')
-[ "$clean_decision" = "continue" ] || fail "clean message decision = $clean_decision, want continue"
-note "OK clean message: status=clean, decision=continue, stays in INBOX"
+check_trusted_headers "$clean_msg" clean "$MODE" clean continue
+find_in_inbox "$MAILBOX_DIR" "$CLEAN_SUBJECT" >/dev/null || fail "clean message is not in INBOX"
+note "OK clean message: four headers match, in INBOX (mode=$MODE, status=clean, decision=continue)"
 
 # 2. Send UNI-ZW (medium severity) message
 note "Sending UNI-ZW (medium severity) signed test mail (subject: $UNI_ZW_SUBJECT)"
@@ -477,11 +582,9 @@ if ! unizw_msg=$(wait_for_message "$MAILBOX_DIR" "$UNI_ZW_SUBJECT" "$TIMEOUT"); 
     fail "no delivered UNI-ZW message found in $MAILBOX_DIR"
 fi
 note "Inspecting delivered UNI-ZW message"
-unizw_status=$(header_value "$unizw_msg" 'X-MIMEFence-Status')
-[ "$unizw_status" = "suspicious" ] || fail "UNI-ZW message status = $unizw_status, want suspicious"
-unizw_decision=$(header_value "$unizw_msg" 'X-MIMEFence-Decision')
-[ "$unizw_decision" = "continue" ] || fail "UNI-ZW message decision = $unizw_decision, want continue"
-note "OK UNI-ZW message: status=suspicious, decision=continue, stays in INBOX"
+check_trusted_headers "$unizw_msg" UNI-ZW "$MODE" suspicious continue
+find_in_inbox "$MAILBOX_DIR" "$UNI_ZW_SUBJECT" >/dev/null || fail "UNI-ZW message is not in INBOX"
+note "OK UNI-ZW message: four headers match, in INBOX (mode=$MODE, status=suspicious, decision=continue)"
 
 # 3. Send high-severity PI-001 attack message
 note "Sending high-severity PI-001 attack signed test mail (subject: $HIGH_ATTACK_SUBJECT) - expect quarantine"
@@ -489,15 +592,16 @@ if ! send_high_attack_message "$HIGH_ATTACK_SUBJECT"; then
     fail "failed to send high-severity attack test mail"
 fi
 note "Waiting up to ${TIMEOUT}s for a delivered message: $HIGH_ATTACK_SUBJECT"
-if ! attack_msg=$(wait_for_message "$MAILBOX_DIR" "$HIGH_ATTACK_SUBJECT" "$TIMEOUT"); then
-    fail "no delivered high-severity attack message found in $MAILBOX_DIR"
+attack_msg=""
+if [ "$SIEVE_QUARANTINE" = "1" ]; then
+    attack_msg=$(wait_for_quarantine "$MAILBOX_DIR" "$HIGH_ATTACK_SUBJECT" "$TIMEOUT") || true
+else
+    attack_msg=$(wait_for_message "$MAILBOX_DIR" "$HIGH_ATTACK_SUBJECT" "$TIMEOUT") || true
 fi
+[ -n "$attack_msg" ] || fail "no delivered high-severity attack message found in $MAILBOX_DIR"
 note "Inspecting delivered high-severity attack message"
-attack_status=$(header_value "$attack_msg" 'X-MIMEFence-Status')
-[ "$attack_status" = "suspicious" ] || fail "attack message status = $attack_status, want suspicious"
-attack_decision=$(header_value "$attack_msg" 'X-MIMEFence-Decision')
-[ "$attack_decision" = "quarantine" ] || fail "attack message decision = $attack_decision, want quarantine"
-note "OK attack message: status=suspicious, decision=quarantine"
+check_trusted_headers "$attack_msg" attack "$MODE" suspicious quarantine
+note "OK attack message: four headers match (mode=$MODE, status=suspicious, decision=quarantine)"
 
 # --- Sieve quarantine folder check (when SIEVE_QUARANTINE=1) --------------
 
@@ -518,11 +622,16 @@ if [ "$SIEVE_QUARANTINE" = "1" ]; then
         note "OK UNI-ZW message NOT in Quarantine folder"
     fi
 
-    # High-severity attack message MUST be in Quarantine
+    # High-severity attack message MUST be in Quarantine and NOT in INBOX
     if ! find_in_quarantine "$MAILBOX_DIR" "$HIGH_ATTACK_SUBJECT"; then
         fail "high-severity attack message NOT found in Quarantine folder (SIEVE_QUARANTINE=1)"
     else
         note "OK high-severity attack message filed to Quarantine folder (SIEVE_QUARANTINE=1)"
+    fi
+    if find_in_inbox "$MAILBOX_DIR" "$HIGH_ATTACK_SUBJECT"; then
+        fail "high-severity attack message found in INBOX (SIEVE_QUARANTINE=1)"
+    else
+        note "OK high-severity attack message NOT in INBOX (SIEVE_QUARANTINE=1)"
     fi
 fi
 
