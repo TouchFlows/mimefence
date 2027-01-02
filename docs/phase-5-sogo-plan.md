@@ -1,6 +1,6 @@
 # Phase 5: SOGo, Thunderbird and Outlook plan
 
-Status: Task 1 result recorded (server-side, SOGo and Thunderbird passed; Outlook not checked). Task 2 notes and Task 3 user guidance are written. Task 4 done: header contract test added to internal/policy/policy_test.go; go test ./internal/policy passes. Task 5 done: smoke-quarantine.sh created, syntax-verified, and run end-to-end on ns3086 (exit 0, PASS: quarantine mode smoke check completed). This replaces the Roundcube item in
+Status: Task 1 result recorded (server-side, SOGo and Thunderbird passed; Outlook not checked). Task 2 notes and Task 3 user guidance are written. Task 4 done: header contract test added to internal/policy/policy_test.go; go test ./internal/policy passes. Task 5 done: smoke-quarantine.sh checks the four trusted headers and the folder for each case, then removes its test messages; run on ns3086 exit 0, `PASS: quarantine mode smoke check completed`. This replaces the Roundcube item in
 `docs/phase-0-plan.md` because the organisation uses SOGo, Thunderbird and
 Outlook.
 
@@ -231,6 +231,41 @@ Value: medium. Proves the Sieve path works with a real delivery.
 
 Exit checks: the script exits 0 on the host and prints a clear pass line. On
 failure it names the case that failed.
+
+### Task 5 result
+
+Date: 2 Jan 2027. Host: `ns3086`. MIMEFence: `dev` commit `3df5f846b6e4`.
+Production `milter.mode` stayed `quarantine`, `block_min_severity` `high`, and
+the quarantine Sieve rule stayed in `/var/vmail/sieve/dovecot.sieve`.
+
+Command:
+
+```bash
+sudo env RECIPIENT=mark.tamis@touchflows.com \
+    MAILBOX_DIR=/mnt/disk/vmail1/touchflows.com/m/a/r/mark.tamis-2013.12.16.17.53.12/Maildir/new \
+    DKIM_KEY=/var/lib/dkim/touchflows.com.pem \
+    DKIM_DOMAIN=touchflows.com \
+    DKIM_SELECTOR=dkim \
+    MODE=quarantine \
+    SIEVE_QUARANTINE=1 \
+    TIMEOUT=120 \
+    bash docs/smoke-quarantine.sh
+```
+
+Result: exit 0, `PASS: quarantine mode smoke check completed`.
+
+Checks that passed:
+
+- Clean message: Version `1`, Mode `quarantine`, Status `clean`, Decision
+  `continue`; in `INBOX`, not in `Quarantine`.
+- UNI-ZW medium message: Version `1`, Mode `quarantine`, Status `suspicious`,
+  Decision `continue`; in `INBOX`, not in `Quarantine`.
+- High-severity PI-001 attack message: Version `1`, Mode `quarantine`, Status
+  `suspicious`, Decision `quarantine`; in `Quarantine`, not in `INBOX`.
+
+The script removed its three test messages from the mailbox on exit. Earlier
+smoke messages with the subject `MIMEFence quarantine` were removed from
+`Quarantine` with `doveadm expunge`.
 
 ## Task 1 result
 
