@@ -73,13 +73,15 @@ optional build; chunking with overlap and offset mapping; bounded queue,
 concurrency and timeout; thresholds calibrated against benign and attack
 corpora. Raw model scores are not probabilities.
 
-### Phase 3: MTA integration (live in shadow mode; signed-mail checks passed)
+### Phase 3: MTA integration (done; live in quarantine mode; signed-mail checks passed)
 
 Implement the adapter chosen in Phase 0; external inbound traffic only,
 using trusted Postfix service boundaries and never the `From:` domain or a
 sender-supplied `X-MIMEFence-*` header; verify DKIM/ARC, Amavis reinjection
-and Dovecot header propagation with signed test mail; deploy shadow mode
-only.
+and Dovecot header propagation with signed test mail. Deployed in shadow
+mode first, then switched to quarantine mode in production (global
+`milter.mode` is `quarantine`, with a shadow test recipient kept on
+`shadow`).
 
 Signed-mail result, ns3086, 28 Dec 2026 (`docs/smoke-signed-mail.sh`, run
 1798499000-745258, exit 0): three rsa-sha256 messages (clean, suspicious,
@@ -99,7 +101,7 @@ forged `X-MIMEFence-Status`) sent through port 25 from 127.0.0.1.
   mail that already carries `ARC-*` headers, and delivery with the Milter
   stopped (`FAIL_OPEN=1`).
 
-### Phase 4: production observation
+### Phase 4: production observation (done)
 
 Agreed observation period; review false positives and negatives; tune rules
 and thresholds; check latency and resource use; alert on partial and
@@ -128,19 +130,22 @@ arena shrinkage and `kSameAsRequested` gave little benefit or made memory
 worse; an arena cap caused out-of-memory scan errors and was rejected. The
 change was deployed (`e57ad59f4fad`) and the shadow smoke check passed.
 
-### Phase 5: user-facing protection
+### Phase 5: user-facing protection (in progress)
 
 Trusted `X-MIMEFence-*` headers; optional Dovecot Sieve rules; user guidance;
-SOGo, Thunderbird and Outlook work (plan: `docs/phase-5-sogo-plan.md`) only
-once the header contract is stable.
+SOGo, Thunderbird and Outlook work (plan: `docs/phase-5-sogo-plan.md`).
+Header contract locked in `TestHeaderContractComplete`. Quarantine smoke test
+script `docs/smoke-quarantine.sh` added and run on ns3086. Outlook client
+check still open (no Outlook on the Linux test host).
 
-### Phase 6: FOSS release
+### Phase 6: FOSS release (CI and release tooling in place)
 
-Generalize adapter boundaries; publish architecture, threat model, model
-provenance and benchmark method; reproducible builds and CI; SBOM and
-licence checks; signed releases; external security review before claiming
-production-grade protection. Also the GitHub namespace, domain, package
-registry and trademark checks named in the handoff.
+Architecture, threat model, model provenance and benchmark method are
+published. CI has core, onnx, licences (SBOM and licence checks),
+reproducible and signed jobs. Reproducible builds and signed releases are
+verified locally with `act`. External security review and the GitHub
+namespace, domain, package registry and trademark checks named in the handoff
+are still open.
 
 ## Definition of done for the first useful release
 

@@ -367,6 +367,10 @@ IDs are errors for this command. It prints `OK:` and exits 0 when valid, prints
 each problem to stderr and exits 1 when validation fails, and exits 2 for bad
 flags.
 
+`mimefence health` connects to the Milter socket, which is mode 0660 and owned
+by `mimefence:postfix`. Run it as root or as a user in the `postfix` group;
+otherwise it fails with "permission denied".
+
 ## Sieve rule (quarantine mode)
 
 Quarantine mode keeps delivery and marks suspicious mail that meets the block

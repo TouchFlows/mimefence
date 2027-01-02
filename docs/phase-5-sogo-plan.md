@@ -1,6 +1,6 @@
 # Phase 5: SOGo, Thunderbird and Outlook plan
 
-Status: Task 1 result recorded (server-side, SOGo and Thunderbird passed; Outlook not checked). Task 2 notes and Task 3 user guidance are written. Task 4 and Task 5 are not started. This replaces the Roundcube item in
+Status: Task 1 result recorded (server-side, SOGo and Thunderbird passed; Outlook not checked). Task 2 notes and Task 3 user guidance are written. Task 4 done: TestHeaderContractComplete added to internal/policy/policy_test.go; go test ./internal/policy passes. Task 5 done: smoke-quarantine.sh created, syntax-verified, and run end-to-end on ns3086 (exit 0, PASS: quarantine mode smoke check completed). This replaces the Roundcube item in
 `docs/phase-0-plan.md` because the organisation uses SOGo, Thunderbird and
 Outlook.
 
@@ -271,9 +271,12 @@ that all clients share over IMAP.
 
 Cleanup on 1 Jan 2027: all `MIMEFence-Test` messages are expunged from
 `INBOX`, `Quarantine`, `Junk` and `shadowtest`. The temporary `mimefence-task1`
-Sieve script is deactivated and deleted (`doveadm sieve list` is empty and the
-user `dovecot.sieve` link is gone). The global quarantine rule at
-`/var/vmail/sieve/dovecot.sieve` is still in place.
+Sieve script was restored from backup `/home/touchflows/task1-sieve-backup`;
+the user Sieve folder now contains the original `MIMEFence-Test-UserFilter` →
+`Junk` filter and the `dovecot.sieve` → `mimefence-task1.sieve` symlink.
+The global quarantine rule at `/var/vmail/sieve/dovecot.sieve` is still in
+place. The host temp files `/tmp/task1-smoke.sh`, `/tmp/task1-smoke.log`
+and `/tmp/task1-user.sieve` were removed.
 
 ## Out of scope
 

@@ -13,7 +13,7 @@
   },
   "milter": {
     "socket": "/var/spool/postfix/mimefence/mimefence.sock",
-    "mode": "shadow",
+    "mode": "quarantine",
     "scan_timeout": "30s",
     "read_timeout": "5s",
     "write_timeout": "5s",

@@ -57,9 +57,11 @@ malware, SPF, DKIM, DMARC, or reputation filtering.
 
 Core scanner, CLI, optional classifier interface, chunked bounded runner,
 optional ONNX Runtime CGO backend, Milter adapter, audit logging, metrics and
-reporting are done. MIMEFence runs in shadow mode on TouchFlows' own mail
-server. The core builds without CGO. The scanner also reads text from zip,
-docx, xlsx, pptx and PDF attachments with bounded unpacking and stream limits.
+reporting are done. MIMEFence runs in quarantine mode on TouchFlows' own mail
+server (global `milter.mode` is `quarantine`; a dedicated shadow test
+recipient keeps mode `shadow`). The core builds without CGO. The scanner also
+reads text from zip, docx, xlsx, pptx and PDF attachments with bounded
+unpacking and stream limits.
 
 ## Use
 

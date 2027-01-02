@@ -55,9 +55,11 @@ and stops if a checksum does not match.
   `harmful`.
 - Scores are raw log-odds (logits), not probabilities. They are compared with
   thresholds directly.
-- Maximum token length is 512. Longer text is split into overlapping chunks:
-  1800 runes per chunk, 200 runes overlap, mapped back to rune offsets. The
-  highest raw score per output and its source chunk are reported.
+- The DeBERTa-v3-xsmall model has a maximum of 512 tokens. Longer text is
+  split into overlapping chunks by MIMEFence's chunk runner: 1800 runes per
+  chunk, 200 runes overlap, mapped back to rune offsets. The tokenizer
+  converts runes to token IDs for the model. The highest raw score per output
+  and its source chunk are reported.
 - Default thresholds come from the upstream `fortress.json` at the pinned
   revision, calibrated at 1% false positives on 16,284 ordinary user messages
   (the calibration half of oasst1, scored with the PyTorch model):
@@ -67,10 +69,11 @@ and stops if a checksum does not match.
   | `attack` | `CLF-001` | `2.7634` |
   | `harmful` | `CLF-002` | `1.1479` |
 
-  Thresholds can be overridden per output in the config file. The upstream
-  `fortress.json` also lists 0.1% and 5% FPR thresholds
-  (`attack`: 7.5544 / -4.1197, `harmful`: 7.2574 / -4.4277) for operators who
-  tune thresholds.
+  Only the `attack` and `harmful` thresholds can be overridden per output in
+  the config file. The upstream `fortress.json` also lists 0.1% and 5% FPR
+  thresholds (`attack`: 7.5544 / -4.1197, `harmful`: 7.2574 / -4.4277) as
+  reference values for operators who tune thresholds; they are not
+  independently configurable via the config file.
 
 ## Verification
 
